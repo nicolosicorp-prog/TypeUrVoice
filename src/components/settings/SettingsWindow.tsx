@@ -53,6 +53,8 @@ export function SettingsWindow() {
         aria-labelledby={`tab-${activeTab}`}
         style={{
           flex: 1,
+          // Contain any absolutely positioned descendant in this scroller.
+          position: 'relative',
           padding: '20px 20px',
           overflowY: 'auto',
           display: 'flex',

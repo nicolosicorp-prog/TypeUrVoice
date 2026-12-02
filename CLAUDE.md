@@ -1373,3 +1373,13 @@ User report: after closing Settings with the red X the app "was gone" — no men
 4. crash.log now logs `Tray: menu bar icon created` at launch.
 
 **Missing menu bar icon was macOS, not the app:** changing the signing team makes macOS treat the build as a new app and hide its status item. Fix: System Settings → Menu Bar → "Allow in the Menu Bar" → TypeUrVoice on (plus re-grant Accessibility). On this macOS, status items can't be inspected from outside (no AXExtrasMenuBar, no layer-25 windows), so the crash.log line is the only in-app evidence.
+
+---
+
+## Settings Window Scroll Fix (December 2026)
+
+**Bug:** clicking a toggle low on a Settings page scrolled the whole window — sidebar and panel slid up, leaving an empty black strip at the bottom.
+
+**Root cause:** the Phase 4 visually-hidden checkbox in `Toggle.tsx` is `position: absolute` with no positioned ancestor, so it was placed against the page, not the scrolling tab panel. Toggles far down a tab made the document taller than the window, and focusing one (every click) scrolled the document to it.
+
+**Fix:** `position: relative` on the Toggle `<label>`, and on the tab panel in `SettingsWindow.tsx` so any other absolutely positioned descendant stays inside the scroller. Verified by the user in the installed build.

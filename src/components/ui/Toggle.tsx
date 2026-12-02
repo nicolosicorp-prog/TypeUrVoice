@@ -9,6 +9,10 @@ interface Props {
 export function Toggle({ checked, onChange, label, description, disabled }: Props) {
   return (
     <label style={{
+      // `relative` keeps the visually-hidden checkbox inside the label. Without
+      // it the absolute input escaped the scrolling tab panel, made the whole
+      // Settings window scrollable, and focusing it scrolled the window.
+      position: 'relative',
       display: 'flex', alignItems: 'center', justifyContent: 'space-between',
       gap: '12px', cursor: disabled ? 'not-allowed' : 'pointer',
       opacity: disabled ? 0.4 : 1,
