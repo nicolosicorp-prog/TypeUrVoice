@@ -4,6 +4,7 @@ import { Input } from '../ui/Input'
 import { Button } from '../ui/Button'
 import type { Settings } from '../../types'
 import { YourVoicePanel } from './YourVoicePanel'
+import { GlossaryPanel } from './GlossaryPanel'
 
 interface Props {
   settings: Settings
@@ -26,6 +27,7 @@ export function DictionaryTab({ settings, onUpdate }: Props) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+      <GlossaryPanel settings={settings} onUpdate={onUpdate} />
       <YourVoicePanel settings={settings} onUpdate={onUpdate} />
       <div>
         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 600, marginBottom: 10 }}>Custom Words</div>

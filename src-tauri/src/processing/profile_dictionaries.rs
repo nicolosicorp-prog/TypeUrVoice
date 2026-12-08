@@ -55,6 +55,15 @@ const DICT_JSON_FILES: &[&str] = include_dicts!(
     "../../dictionaries/pl/accounting.json",
     "../../dictionaries/pl/marketing.json",
     "../../dictionaries/pl/software.json",
+    "../../dictionaries/cs/office.json",
+    "../../dictionaries/sk/office.json",
+    "../../dictionaries/pl/office.json",
+    "../../dictionaries/en/medicine.json",
+    "../../dictionaries/en/law.json",
+    "../../dictionaries/en/accounting.json",
+    "../../dictionaries/en/marketing.json",
+    "../../dictionaries/en/software.json",
+    "../../dictionaries/en/office.json",
 );
 
 fn packs() -> &'static [DictPack] {
@@ -81,6 +90,17 @@ pub fn lookup(locale: AppLocale, occupation: Occupation) -> Option<&'static Dict
     packs().iter().find(|p| p.language == loc_str && p.occupation == occ_str)
 }
 
+/// Find a pack by language code ("cs") and field id ("software"). Used by
+/// the glossaries the user picks at onboarding / in the Dictionary tab.
+pub fn pack(language: &str, field: &str) -> Option<&'static DictPack> {
+    packs().iter().find(|p| p.language == language && p.occupation == field)
+}
+
+/// True when we ship at least one pack in this language.
+pub fn has_language(language: &str) -> bool {
+    packs().iter().any(|p| p.language == language)
+}
+
 /// Merge a pack's terms with the user's personal dictionary. Used during
 /// transcription when an occupation profile is active. Dedupes
 /// case-insensitively while preserving the user's casing on collision.
@@ -104,8 +124,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fifteen_packs_load() {
-        assert_eq!(packs().len(), 15, "expected 15 starter dict packs");
+    fn all_packs_load() {
+        assert_eq!(packs().len(), 24, "expected 24 dict packs (4 languages × 6 fields)");
+        for lang in ["cs", "sk", "pl", "en"] {
+            for field in crate::processing::glossary::FIELDS {
+                let p = pack(lang, field).unwrap_or_else(|| panic!("{lang}/{field} missing"));
+                assert!(p.entries.len() >= 30, "{lang}/{field} has only {} terms", p.entries.len());
+                let mut seen = std::collections::HashSet::new();
+                for e in &p.entries {
+                    assert!(!e.term.trim().is_empty(), "{lang}/{field}: empty term");
+                    assert!(seen.insert(e.term.to_lowercase()), "{lang}/{field}: duplicate {:?}", e.term);
+                }
+            }
+        }
     }
 
     #[test]

@@ -1245,6 +1245,7 @@ User reports: Czech → English translations flipped meaning ("u sebe" → "scat
 - Used by: Clean/Polished (`cleanup_hint`: notes + recognition + terms only — topics/style would invite rewriting), translation (full), Whisper (`transcription::vocabulary_prompt` = dictionary + learned terms, ≤40).
 - **Local Whisper now gets an initial prompt** (it never used the dictionary before; cloud already did). If the output is just an echo of the prompt (silence), it's dropped (`echoes_prompt`).
 - Settings: `speakerNotes` (string), `learnFromHistory` (default true). UI: `YourVoicePanel.tsx` at the top of the Dictionary tab (notes saved on blur; profile editable; Save / Update now / Clear).
+- **User edits survive learning** (Dec 2026 fix — learning used to rewrite the whole profile, so typed terms vanished): `speaker::apply_edit` records `userTerms` (added by hand, always kept first), `removedTerms` (deleted, never re-learned) and `userFields` (topics/recognition/style written by hand; emptying one hands it back to learning). `speaker::keep_user_edits` applies them to every learned profile, re-reading the file after the model call so edits made meanwhile aren't lost. Clear resets all of it.
 
 ### 3. Corrections (`storage/history.rs`)
 - New table `corrections` (history_id, kind `translation`|`cleanup`, source, output, corrected). `save_correction` replaces the entry's translated/processed text, one correction per entry. `relevant_corrections` picks the 3 sharing the most ≥4-letter words with the new text (else most recent).
@@ -1383,3 +1384,35 @@ User report: after closing Settings with the red X the app "was gone" — no men
 **Root cause:** the Phase 4 visually-hidden checkbox in `Toggle.tsx` is `position: absolute` with no positioned ancestor, so it was placed against the page, not the scrolling tab panel. Toggles far down a tab made the document taller than the window, and focusing one (every click) scrolled the document to it.
 
 **Fix:** `position: relative` on the Toggle `<label>`, and on the tab panel in `SettingsWindow.tsx` so any other absolutely positioned descendant stays inside the scroller. Verified by the user in the installed build.
+
+---
+
+## Glossaries — First-Run Fields + Field Vocabulary (December 2026)
+
+Users pick up to 3 fields they dictate about; bundled vocabulary for those fields helps Whisper and cleanup spell domain terms right. Before this, the 15 bundled packs only worked while an occupation profile was active (which also replaces the Clean prompt), only reached the cleanup prompt (never Whisper), and existed only for cs/sk/pl.
+
+### What the user sees
+- **Onboarding** — new step "What do you dictate about?" between Shortcut and API key: 6 field chips (max 3) + an optional "Names or words we should know" box (comma-separated → personal dictionary, deduped). Saved immediately on Continue. Onboarding window height 420 → 500.
+- **Settings → Dictionary → Glossaries** (top of the tab): same chips with term counts; language switch (primary + secondary shortcut language); each selected glossary expands to a searchable term list, × removes a term, Removed list restores it.
+- The API-key onboarding step was kept: the default text processor is OpenAI, so Clean mode needs it even with the Local engine.
+
+### Data
+- Settings: `glossaries: Vec<String>` (field ids), `glossary_removed: Vec<String>` (case-insensitive, global across languages, survives updates). Struct-level `#[serde(default)]` covers old files; existing users get no glossaries until they pick some.
+- Packs: `src-tauri/dictionaries/{cs,sk,pl,en}/{medicine,law,accounting,marketing,software,office}.json` — 24 packs, compiled in. New: `en/*` and `*/office.json`. UI label "Finance" = field id `accounting`.
+- The 15 original packs were reviewed (v0.2): removed a Slovak term from the Czech pack, everyday words (srdce, smlouva, daň …) that only waste the hint budget, duplicate spellings (cashflow vs cash flow); Polish code abbreviations → `k.c.`, `k.p.c.` …; `Seznam` → `Seznam.cz`. Open questions left in place: `superhrubá mzda`/`EET` (abolished), sk `stravný paušál`, `ad usum`, pl `trójglicerydy`, pl `drip kampania`, cs `media plán`.
+
+### Code (`processing/glossary.rs`)
+- `language_for(settings, lang)` — recording language, "auto" ⇒ primary shortcut language ⇒ "en".
+- `whisper_terms` — selected packs, ranked (odd casing/acronyms > ASCII loanwords/Latin in non-English packs > the rest), interleaved across fields, minus removed.
+- `relevant_terms(settings, lang, transcript)` — terms whose words appear in the transcript (exact for <4 letters, accent-folded similarity ≥ 0.75 otherwise), max 30. Merged into the cleanup dictionary hint (and therefore the Clean guard's allowed words). Occupation-profile pack merge unchanged.
+- `transcription::vocabulary_terms` order: personal dictionary → learned terms → glossary; ≤ 40 terms and ≤ 500 chars (whisper.cpp keeps only the last ~224 prompt tokens, which would drop the user's own words first).
+- `echoes_prompt(text, prompt, quiet)` — a one-word transcript that appears in the prompt is now only treated as an echo when the audio was near-silent (rms < 0.003); otherwise one-word dictations like "Merge." would be dropped. Multi-term echoes (with a comma) are still dropped.
+- Commands: `glossary_overview(language?)` → `{language, available, fields: [{id, count}]}`, `glossary_terms(field, language)`.
+- UI: `src/components/glossary/FieldChips.tsx` (shared chips, `toggleField`, `parseWords`), `src/components/settings/GlossaryPanel.tsx`.
+
+### crash.log
+`Glossaries: software (cs, 146 terms), medicine (cs, 111 terms), 22 sent to Whisper` — once per recording (final pass). `Glossaries: software selected, but none exist for language de` when the recording language has no packs.
+
+### Testing
+- `cargo test --lib glossary` and `profile_dictionaries` (all 24 packs load, ≥ 30 terms, no duplicates).
+- Not yet tried with a real voice: whether the longer Whisper prompt helps or adds invented words on silence.

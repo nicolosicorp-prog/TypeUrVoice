@@ -158,6 +158,13 @@ pub fn transcribe_segments_blocking(
         params.set_initial_prompt(v);
     }
 
+    // Near-silent input: a lone prompt word in the output is an echo.
+    let quiet = {
+        let n = samples_16k.len().max(1) as f64;
+        let rms = (samples_16k.iter().map(|s| (*s as f64) * (*s as f64)).sum::<f64>() / n).sqrt();
+        rms < 0.003
+    };
+
     // Whisper requires at least 1 second of audio — pad with silence to 1.5s
     let min_samples = 24000usize; // 1.5 seconds at 16kHz
     if samples_16k.len() < min_samples {
@@ -189,7 +196,7 @@ pub fn transcribe_segments_blocking(
 
     // On silence Whisper sometimes just echoes the vocabulary prompt.
     let text = match vocabulary {
-        Some(v) if super::echoes_prompt(&text, v) => {
+        Some(v) if super::echoes_prompt(&text, v, quiet) => {
             crate::log_to_file("Whisper echoed the vocabulary hint — treating as no speech");
             segments.clear();
             String::new()

@@ -3,7 +3,7 @@
   "occupation": "marketing",
   "version": 1,
   "starter": true,
-  "description": "Starter v0.1 — basic Czech marketing terminology. To be expanded by domain expert.",
+  "description": "v0.2 — reviewed Czech marketing vocabulary: common English loanwords, metrics, ad platforms and tools.",
   "entries": [
     { "term": "kampaň" },
     { "term": "značka" },
@@ -84,7 +84,7 @@
     { "term": "LinkedIn Ads" },
     { "term": "TikTok Ads" },
     { "term": "Sklik" },
-    { "term": "Seznam" },
+    { "term": "Seznam.cz" },
     { "term": "HubSpot" },
     { "term": "Salesforce" },
     { "term": "Mailchimp" },

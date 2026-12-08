@@ -44,7 +44,7 @@
         "label": "onboarding",
         "title": "Welcome to TypeUrVoice",
         "width": 500,
-        "height": 420,
+        "height": 500,
         "resizable": false,
         "visible": false,
         "decorations": true,

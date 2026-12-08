@@ -101,6 +101,10 @@ export interface Settings {
   historyRetentionDays: number
   startOnLogin: boolean
   dictionary: string[]
+  /** Field glossaries the user picked (see GLOSSARY_FIELDS). */
+  glossaries: string[]
+  /** Glossary terms the user removed; compared case-insensitively. */
+  glossaryRemoved: string[]
   /** Hosted-provider model for text processing (gpt-6-luna, claude-haiku-5-5, …). Empty ⇒ provider default. */
   processingModel: string
   /** Which service handles text cleanup/polish/translation/summary */
@@ -198,6 +202,12 @@ export interface SpeakerProfile {
   /** Unix seconds; 0 = never updated. */
   updatedAt: number
   lastHistoryId: number
+  /** Terms the user typed — kept on every update. */
+  userTerms?: string[]
+  /** Terms the user deleted — never learned again. */
+  removedTerms?: string[]
+  /** Fields written by hand ('topics' | 'recognition' | 'style') — not relearned. */
+  userFields?: string[]
 }
 
 export interface PermissionsState {
@@ -224,3 +234,14 @@ export type BuiltinLlmStatus =
   | { state: 'loading'; model: string }
   | { state: 'ready'; model: string }
   | { state: 'error'; message: string }
+
+/** Glossary field ids — must match `processing::glossary::FIELDS` in Rust. */
+export type GlossaryFieldId = 'medicine' | 'law' | 'accounting' | 'marketing' | 'software' | 'office'
+
+export interface GlossaryOverview {
+  /** Pack language the counts are for ("cs"). */
+  language: string
+  /** False when no glossaries ship in that language. */
+  available: boolean
+  fields: { id: GlossaryFieldId; count: number }[]
+}

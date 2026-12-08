@@ -3,7 +3,7 @@
   "occupation": "law",
   "version": 1,
   "starter": true,
-  "description": "Starter v0.1 — basic Slovak legal terminology. To be expanded by domain expert.",
+  "description": "v0.2 — reviewed Slovak legal vocabulary: procedural terms, statutes, courts, Latin phrases and abbreviations.",
   "entries": [
     { "term": "žalobca" },
     { "term": "žalovaný" },
@@ -39,7 +39,6 @@
     { "term": "záložné právo" },
     { "term": "kataster nehnuteľností" },
     { "term": "list vlastníctva" },
-    { "term": "zmluva" },
     { "term": "kúpna zmluva" },
     { "term": "darovacia zmluva" },
     { "term": "nájomná zmluva" },

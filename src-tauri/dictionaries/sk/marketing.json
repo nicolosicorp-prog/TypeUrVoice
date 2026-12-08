@@ -3,7 +3,7 @@
   "occupation": "marketing",
   "version": 1,
   "starter": true,
-  "description": "Starter v0.1 — basic Slovak marketing terminology. To be expanded by domain expert.",
+  "description": "v0.2 — reviewed Slovak marketing vocabulary: common English loanwords, metrics, ad platforms and tools.",
   "entries": [
     { "term": "kampaň" },
     { "term": "značka" },
@@ -84,7 +84,7 @@
     { "term": "LinkedIn Ads" },
     { "term": "TikTok Ads" },
     { "term": "Etarget" },
-    { "term": "Zoznam" },
+    { "term": "Zoznam.sk" },
     { "term": "HubSpot" },
     { "term": "Salesforce" },
     { "term": "Mailchimp" },

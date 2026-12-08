@@ -3,7 +3,7 @@
   "occupation": "software",
   "version": 1,
   "starter": true,
-  "description": "Starter v0.1 — basic Polish software development terminology (heavily English-loaned). To be expanded by domain expert.",
+  "description": "v0.2 — reviewed Polish software development vocabulary: English loanwords, tools, languages and abbreviations.",
   "entries": [
     { "term": "PR", "pronunciation": "pi-ar" },
     { "term": "MR", "pronunciation": "em-ar" },

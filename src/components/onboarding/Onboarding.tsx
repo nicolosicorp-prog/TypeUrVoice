@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Mic, Keyboard, Key, CheckCircle } from 'lucide-react'
+import { Mic, Keyboard, Key, CheckCircle, BookOpen } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { api } from '../../lib/tauri'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { FieldChips, toggleField, parseWords } from '../glossary/FieldChips'
+import { LANGUAGES } from '../../lib/constants'
+import type { GlossaryOverview } from '../../types'
 
-type Step = 'welcome' | 'permissions' | 'shortcut' | 'apikey' | 'done'
+type Step = 'welcome' | 'permissions' | 'shortcut' | 'fields' | 'apikey' | 'done'
+
+const STEPS: Step[] = ['welcome', 'permissions', 'shortcut', 'fields', 'apikey', 'done']
 
 export function Onboarding() {
   const [step, setStep] = useState<Step>('welcome')
@@ -14,10 +19,31 @@ export function Onboarding() {
   const [testState, setTestState] = useState<'idle' | 'loading' | 'ok' | 'fail'>('idle')
   const [permGranted, setPermGranted] = useState(false)
   const [engine, setEngine] = useState<'local' | 'cloud'>('local')
+  const [fields, setFields] = useState<string[]>([])
+  const [words, setWords] = useState('')
+  const [overview, setOverview] = useState<GlossaryOverview | null>(null)
 
   useEffect(() => {
     api.getSettings().then(s => setEngine(s.engine)).catch(() => {})
+    api.glossaryOverview().then(setOverview).catch(() => {})
   }, [])
+
+  const counts = Object.fromEntries((overview?.fields ?? []).map(f => [f.id, f.count]))
+  const termCount = fields.reduce((n, id) => n + (counts[id] ?? 0), 0)
+  const languageName = LANGUAGES.find(l => l.code === overview?.language)?.label ?? overview?.language
+
+  /** Save the picked glossaries + words right away, so they survive even if
+   *  the user closes the window before the last step. */
+  const saveFields = async () => {
+    try {
+      const s = await api.getSettings()
+      const added = parseWords(words).filter(w => !s.dictionary.some(d => d.toLowerCase() === w.toLowerCase()))
+      await api.updateSettings({ ...s, glossaries: fields, dictionary: [...s.dictionary, ...added] })
+    } catch (e) {
+      console.error('Failed to save glossaries:', e)
+    }
+    setStep('apikey')
+  }
 
   const audioPrivacyCopy = engine === 'local'
     ? 'Your audio is transcribed entirely on your device — never sent to any server.'
@@ -128,8 +154,42 @@ export function Onboarding() {
           action={
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', width: '100%', alignItems: 'center' }}>
               <ShortcutDisplay />
-              <Button variant="primary" size="lg" onClick={() => setStep('apikey')}>Looks good</Button>
-              <Button variant="ghost" size="sm" onClick={() => setStep('apikey')}>Change later in Settings</Button>
+              <Button variant="primary" size="lg" onClick={() => setStep('fields')}>Looks good</Button>
+              <Button variant="ghost" size="sm" onClick={() => setStep('fields')}>Change later in Settings</Button>
+            </div>
+          }
+        />
+      )}
+
+      {step === 'fields' && (
+        <StepCard
+          icon={<BookOpen size={32} style={{ color: 'var(--text-primary)' }} />}
+          title="What do you dictate about?"
+          desc="Pick up to 3. TypeUrVoice adds the usual terms for them, so they're spelled right."
+          action={
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', width: '100%', alignItems: 'center' }}>
+              <FieldChips selected={fields} onToggle={id => setFields(f => toggleField(f, id))} />
+              <div style={{ width: '100%', textAlign: 'left' }}>
+                <label htmlFor="onboarding-words" style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginBottom: 4 }}>
+                  Names or words we should know (optional)
+                </label>
+                <Input
+                  id="onboarding-words"
+                  placeholder="Your name, company, products"
+                  value={words}
+                  onChange={e => setWords(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && saveFields()}
+                />
+              </div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', minHeight: 16 }}>
+                {overview && !overview.available
+                  ? `No glossaries in ${languageName} yet. Your own words still help.`
+                  : termCount > 0
+                    ? `Adds ${termCount} ${languageName} terms. Change it any time in Settings → Dictionary.`
+                    : 'You can add glossaries later in Settings → Dictionary.'}
+              </div>
+              <Button variant="primary" size="lg" onClick={saveFields}>Continue</Button>
+              <Button variant="ghost" size="sm" onClick={() => setStep('apikey')}>Skip</Button>
             </div>
           }
         />
@@ -194,7 +254,7 @@ export function Onboarding() {
 
       {/* Step dots */}
       <div style={{ display: 'flex', gap: 6, marginTop: 24 }}>
-        {(['welcome', 'permissions', 'shortcut', 'apikey', 'done'] as Step[]).map(s => (
+        {STEPS.map(s => (
           <div
             key={s}
             style={{

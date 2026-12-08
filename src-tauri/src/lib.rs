@@ -116,6 +116,52 @@ async fn get_settings(settings: tauri::State<'_, SharedSettings>) -> Result<Sett
     Ok(settings.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GlossaryField {
+    id: String,
+    count: usize,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GlossaryOverview {
+    /// Pack language the counts are for ("cs").
+    language: String,
+    /// False when we ship no glossaries in that language.
+    available: bool,
+    fields: Vec<GlossaryField>,
+}
+
+/// Glossary fields with their term counts for a language. `None` ⇒ the
+/// primary shortcut's language (what onboarding and the Dictionary tab show).
+#[tauri::command]
+async fn glossary_overview(
+    language: Option<String>,
+    settings: tauri::State<'_, SharedSettings>,
+) -> Result<GlossaryOverview, String> {
+    use processing::{glossary, profile_dictionaries};
+    let s = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let language = glossary::language_for(&s, language.as_deref().unwrap_or("auto"));
+    let fields = glossary::FIELDS
+        .iter()
+        .map(|id| GlossaryField {
+            id: id.to_string(),
+            count: profile_dictionaries::pack(&language, id).map_or(0, |p| p.entries.len()),
+        })
+        .collect();
+    Ok(GlossaryOverview { available: profile_dictionaries::has_language(&language), language, fields })
+}
+
+/// Every bundled term of one glossary, removed ones included (the UI greys
+/// them out so they can be restored).
+#[tauri::command]
+async fn glossary_terms(field: String, language: String) -> Result<Vec<String>, String> {
+    Ok(processing::profile_dictionaries::pack(&language, &field)
+        .map(|p| p.entries.iter().map(|e| e.term.clone()).collect())
+        .unwrap_or_default())
+}
+
 #[tauri::command]
 async fn update_settings(
     new_settings: Settings,
@@ -1373,12 +1419,15 @@ async fn run_learning(app: &AppHandle) -> anyhow::Result<storage::speaker::Speak
         Ok(p) => p,
         Err(e) => {
             // Don't retry on every recording: wait for the next batch.
-            let mut kept = prev.clone();
+            // Re-read: the user may have saved edits while the model ran.
+            let mut kept = storage::speaker::load();
             kept.last_history_id = entries.iter().map(|e| e.id).max().unwrap_or(prev.last_history_id);
             let _ = storage::speaker::save(&kept);
             return Err(e);
         }
     };
+    // The user's own terms and hand-written fields win over the model.
+    let profile = storage::speaker::keep_user_edits(profile, &storage::speaker::load());
     storage::speaker::save(&profile)?;
     log_to_file(&format!(
         "Speaker profile updated from {} dictation(s) in {}ms ({} term(s))",
@@ -1396,16 +1445,11 @@ async fn get_speaker_profile() -> storage::speaker::SpeakerProfile {
 /// The user edited the learned profile in Settings.
 #[tauri::command]
 async fn save_speaker_profile(profile: storage::speaker::SpeakerProfile) -> Result<(), String> {
-    let on_disk = storage::speaker::load();
-    let profile = storage::speaker::SpeakerProfile {
-        terms: profile.terms.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
-        last_history_id: on_disk.last_history_id,
-        updated_at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0),
-        ..profile
-    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let profile = storage::speaker::apply_edit(&storage::speaker::load(), &profile, now);
     storage::speaker::save(&profile).map_err(|e| e.to_string())
 }
 
@@ -1900,6 +1944,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             update_settings,
+            glossary_overview,
+            glossary_terms,
             save_api_key,
             get_api_key,
             delete_api_key,

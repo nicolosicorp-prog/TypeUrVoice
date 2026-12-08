@@ -21,6 +21,8 @@ const DEFAULT_SETTINGS: Settings = {
   historyRetentionDays: 30,
   startOnLogin: false,
   dictionary: [],
+  glossaries: [],
+  glossaryRemoved: [],
   processingModel: 'gpt-6-luna',
   textProcessor: 'openai',
   textProcessorUrl: 'http://localhost:11434',

@@ -42,22 +42,61 @@ pub(crate) fn should_use_spoken_language(
     detected != requested && !close && p_detected >= 0.70 && p_requested <= 0.10
 }
 
-/// Whisper's vocabulary hint: dictionary terms plus terms learned from the
-/// speaker's history. `None` when there are none.
+/// Whisper's prompt is cut to its last ~224 tokens, which would drop the
+/// user's own words first — stay well under it.
+const VOCABULARY_MAX_TERMS: usize = 40;
+const VOCABULARY_MAX_CHARS: usize = 500;
+
+/// Whisper's vocabulary hint: dictionary terms, then terms learned from the
+/// speaker's history, then the selected glossaries (ranked, see
+/// `processing::glossary`). Empty when there are none.
 pub fn vocabulary_terms(settings: &Settings) -> Vec<String> {
-    let mut terms: Vec<String> = settings.dictionary.iter()
+    let mut candidates: Vec<String> = settings.dictionary.iter()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
     if settings.learn_from_history {
-        for t in crate::storage::speaker::load().terms {
-            if !terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
-                terms.push(t);
-            }
-        }
+        candidates.extend(crate::storage::speaker::load().terms);
     }
-    terms.truncate(40);
+    if !settings.glossaries.is_empty() {
+        let language = crate::processing::glossary::language_for(settings, &settings.source_language);
+        candidates.extend(crate::processing::glossary::whisper_terms(settings, &language));
+    }
+    let mut terms: Vec<String> = Vec::new();
+    let mut chars = 0;
+    for t in candidates {
+        if terms.len() >= VOCABULARY_MAX_TERMS {
+            break;
+        }
+        if terms.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+            continue;
+        }
+        let cost = t.chars().count() + 2;
+        if chars + cost > VOCABULARY_MAX_CHARS {
+            continue; // a shorter term further down may still fit
+        }
+        chars += cost;
+        terms.push(t);
+    }
     terms
+}
+
+/// crash.log: which glossaries this recording used and how many of their
+/// terms made it into Whisper's prompt.
+fn log_glossaries(settings: &Settings) {
+    use crate::processing::glossary;
+    if settings.glossaries.is_empty() {
+        return;
+    }
+    let language = glossary::language_for(settings, &settings.source_language);
+    let from_glossary = glossary::whisper_terms(settings, &language);
+    let sent = vocabulary_terms(settings)
+        .iter()
+        .filter(|t| from_glossary.iter().any(|g| g.eq_ignore_ascii_case(t)))
+        .count();
+    if let Some(line) = glossary::log_summary(settings, &language, sent) {
+        crate::log_to_file(&line);
+    }
 }
 
 pub fn vocabulary_prompt(settings: &Settings) -> Option<String> {
@@ -66,14 +105,16 @@ pub fn vocabulary_prompt(settings: &Settings) -> Option<String> {
 }
 
 /// The transcript is nothing but (part of) the vocabulary prompt — what
-/// Whisper produces on silence when it has a prompt.
-pub(crate) fn echoes_prompt(text: &str, prompt: &str) -> bool {
+/// Whisper produces on silence when it has a prompt. An echo usually repeats
+/// the prompt's list (has a comma). A single prompt word counts only when the
+/// audio was near-silent (`quiet`): otherwise it is real speech ("Merge.").
+pub(crate) fn echoes_prompt(text: &str, prompt: &str, quiet: bool) -> bool {
     let norm = |s: &str| -> String {
         s.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect::<String>()
             .split_whitespace().collect::<Vec<_>>().join(" ")
     };
     let (t, p) = (norm(text), norm(prompt));
-    !t.is_empty() && p.contains(&t)
+    (quiet || text.contains(',')) && !t.is_empty() && p.contains(&t)
 }
 
 // ─── Hallucination filter (shared by cloud + local) ─────────────────────────
@@ -212,6 +253,7 @@ pub async fn transcribe(
     #[cfg(feature = "local-whisper")] cache: std::sync::Arc<whisper_cache::WhisperCache>,
     #[cfg(not(feature = "local-whisper"))] _cache: std::sync::Arc<()>,
 ) -> Result<TranscriptionResult> {
+    log_glossaries(settings);
     let mut result = match settings.engine {
         Engine::Cloud => {
             let key = api_key.ok_or_else(|| {
@@ -311,9 +353,11 @@ pub async fn transcribe(
 mod vocabulary_tests {
     #[test]
     fn echo_detection() {
-        assert!(super::echoes_prompt("Acme API, Tauri.", "Acme API, Tauri, TypeUrVoice."));
-        assert!(!super::echoes_prompt("Musíme používat Acme API.", "Acme API, Tauri."));
-        assert!(!super::echoes_prompt("", "Acme"));
+        assert!(super::echoes_prompt("Acme API, Tauri.", "Acme API, Tauri, TypeUrVoice.", false));
+        assert!(!super::echoes_prompt("Musíme používat Acme API.", "Acme API, Tauri.", false));
+        assert!(!super::echoes_prompt("", "Acme", true));
+        assert!(!super::echoes_prompt("Merge.", "Rebase, merge, commit.", false));
+        assert!(super::echoes_prompt("Merge.", "Rebase, merge, commit.", true));
     }
 }
 

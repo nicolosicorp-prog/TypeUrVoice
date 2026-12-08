@@ -411,6 +411,18 @@ export function HelpTab() {
 
       {/* ── Dictionary tab ── */}
       <Section title="Dictionary Tab">
+        <Field name="Glossaries">
+          Pick up to 3 fields you dictate about (Medicine, Law, Finance, Marketing,
+          Software, Office). TypeUrVoice ships the usual terms for each in Czech,
+          Slovak, Polish and English, and uses the ones for the language you're
+          speaking. Whisper gets a short list (your own words first, then learned
+          terms, then the glossary terms it's most likely to miss, like brand names
+          and English words in Czech speech). Cleanup gets only the glossary terms
+          that look like words in what you just said. A glossary never changes how
+          your text is rewritten. Click a glossary to see its terms; <B>×</B> removes
+          a wrong one, and it stays removed after updates (restore it from the
+          Removed list). You also pick glossaries in the first-run setup.
+        </Field>
         <Field name="How You Speak — notes">
           Tell TypeUrVoice anything about your speech, e.g. "I can't pronounce ř — it
           sounds like ž". Cleanup and translation use the note to put back the words

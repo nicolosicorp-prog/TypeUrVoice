@@ -128,7 +128,7 @@ export function YourVoicePanel({ settings, onUpdate }: Props) {
       {settings.learnFromHistory && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-            {updated ? `Learned profile · updated ${updated}` : 'Nothing learned yet.'} You can edit it.
+            {updated ? `Learned profile · updated ${updated}` : 'Nothing learned yet.'} You can edit it: words you add or delete and text you write here stay when the profile updates.
           </div>
           <div>
             <div style={labelStyle}>Words it mishears for you</div>

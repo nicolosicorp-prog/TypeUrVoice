@@ -1,9 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Settings, HistoryEntry, SpeakerProfile, PermissionsState, ProviderInfo, OccupationProfile, BuiltinLlmModel, BuiltinLlmStatus } from '../types'
+import type { Settings, HistoryEntry, SpeakerProfile, PermissionsState, ProviderInfo, OccupationProfile, BuiltinLlmModel, BuiltinLlmStatus, GlossaryOverview } from '../types'
 
 export const api = {
   getSettings: () => invoke<Settings>('get_settings'),
   updateSettings: (settings: Settings) => invoke<void>('update_settings', { newSettings: settings }),
+
+  /** Glossary fields with term counts. No language ⇒ the primary shortcut's language. */
+  glossaryOverview: (language?: string) => invoke<GlossaryOverview>('glossary_overview', { language: language ?? null }),
+  /** Every bundled term of one glossary, removed ones included. */
+  glossaryTerms: (field: string, language: string) => invoke<string[]>('glossary_terms', { field, language }),
 
   /** Slot examples: "openai", "anthropic", "gemini", "compat:grok", "compat:groq", … */
   saveApiKey: (slot: string, key: string) => invoke<void>('save_api_key', { slot, key }),

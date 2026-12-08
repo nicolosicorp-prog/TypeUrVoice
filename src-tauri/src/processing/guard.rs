@@ -35,7 +35,7 @@ pub enum Verdict {
 }
 
 /// Lowercased, accent-folded letters/digits of a word (CE/PL alphabets).
-fn fold(word: &str) -> String {
+pub(crate) fn fold(word: &str) -> String {
     word.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -72,7 +72,7 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
 }
 
 /// 1.0 = same letters, 0.0 = nothing in common.
-fn similarity(a: &str, b: &str) -> f32 {
+pub(crate) fn similarity(a: &str, b: &str) -> f32 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let longest = a.len().max(b.len());
     if longest == 0 {

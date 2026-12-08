@@ -6,6 +6,7 @@ pub mod summary;
 pub mod providers;
 pub mod occupation_profiles;
 pub mod profile_dictionaries;
+pub mod glossary;
 pub mod speaker;
 pub mod learn;
 
@@ -253,20 +254,31 @@ pub async fn process(
     // merge the bundled pack for this (locale, occupation) with the user's
     // personal dictionary so domain terms get biased on top of personal ones.
     let active_profile = occupation_profiles::active(settings);
-    let merged_dictionary: Vec<String> = match &active_profile {
+    let mut merged_dictionary: Vec<String> = match &active_profile {
         Some(p) => {
             let pack = profile_dictionaries::lookup(p.locale, p.occupation);
             profile_dictionaries::merge_with_personal(&settings.dictionary, pack)
         }
         None => settings.dictionary.clone(),
     };
-    let dict_hint = dictionary::format_for_prompt(&merged_dictionary);
 
     let source_code = if settings.source_language == "auto" {
         detected_language
     } else {
         &settings.source_language
     };
+
+    // Selected glossaries: only the terms that look like words in this
+    // transcript, so three glossaries don't flood the prompt.
+    if !settings.glossaries.is_empty() {
+        let language = glossary::language_for(settings, source_code);
+        for term in glossary::relevant_terms(settings, &language, raw_text) {
+            if !merged_dictionary.iter().any(|t| t.eq_ignore_ascii_case(&term)) {
+                merged_dictionary.push(term);
+            }
+        }
+    }
+    let dict_hint = dictionary::format_for_prompt(&merged_dictionary);
     let markdown = settings.output_mode == OutputMode::Markdown;
 
     // Step 1: Cleanup. When an occupation profile is active, the profile's

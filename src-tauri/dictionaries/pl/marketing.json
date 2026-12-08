@@ -3,7 +3,7 @@
   "occupation": "marketing",
   "version": 1,
   "starter": true,
-  "description": "Starter v0.1 — basic Polish marketing terminology. To be expanded by domain expert.",
+  "description": "v0.2 — reviewed Polish marketing vocabulary: common English loanwords, metrics, ad platforms and tools.",
   "entries": [
     { "term": "kampania" },
     { "term": "marka" },
@@ -131,7 +131,6 @@
     { "term": "briefing" },
     { "term": "brief" },
     { "term": "brief kreatywny" },
-    { "term": "media plan" },
     { "term": "mediaplan" },
     { "term": "media mix" },
     { "term": "share of voice" },

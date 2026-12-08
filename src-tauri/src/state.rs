@@ -345,6 +345,13 @@ pub struct Settings {
     pub history_retention_days: u32,
     pub start_on_login: bool,
     pub dictionary: Vec<String>,
+    /// Field glossaries the user picked ("software", "medicine", … — see
+    /// `processing::glossary::FIELDS`). Bundled terms for these fields help
+    /// Whisper and the cleanup step spell domain terms right.
+    pub glossaries: Vec<String>,
+    /// Glossary terms the user removed because they were wrong or unwanted.
+    /// Compared case-insensitively; kept across app updates.
+    pub glossary_removed: Vec<String>,
     /// OpenAI model for text processing (gpt-4o-mini, gpt-4o, etc.)
     #[serde(default = "default_processing_model")]
     pub processing_model: String,
@@ -504,6 +511,8 @@ impl Default for Settings {
             history_retention_days: 30,
             start_on_login: false,
             dictionary: vec![],
+            glossaries: Vec::new(),
+            glossary_removed: Vec::new(),
             processing_model: default_processing_model(),
             text_processor: default_text_processor(),
             text_processor_url: default_ollama_url(),
