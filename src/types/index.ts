@@ -226,6 +226,16 @@ export interface BuiltinLlmModel {
   ramGb: number
   downloaded: boolean
   recommended: boolean
+  /** From the hosted model list, not built into this version. */
+  hosted: boolean
+}
+
+/** Result of refresh_builtin_llm_catalog. */
+export interface BuiltinLlmCatalogStatus {
+  /** Unix seconds of the last successful check (0 = never). */
+  checkedAt: number
+  hosted: number
+  error: string | null
 }
 
 /** Mirrors local_llm::server::Status (serde tag = "state"). */

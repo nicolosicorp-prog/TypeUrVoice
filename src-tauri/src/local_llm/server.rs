@@ -195,7 +195,7 @@ impl LlmServer {
         let actual = tokio::task::spawn_blocking(move || crate::transcription::model_hashes::hash_file(&p))
             .await
             .map_err(|e| anyhow!("Hash verification task failed: {}", e))??;
-        if !actual.eq_ignore_ascii_case(expected) {
+        if !actual.eq_ignore_ascii_case(&expected) {
             return Err(anyhow!(
                 "Model verification failed for {}. Delete it in Settings → Engine and download it again.",
                 model_key

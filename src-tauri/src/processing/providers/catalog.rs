@@ -202,7 +202,7 @@ pub fn for_settings(settings: &Settings) -> ProviderInfo {
             display_name:   "Built-in (on this Mac)".to_string(),
             endpoint:       String::new(),  // filled from the running llama-server
             default_model:  crate::local_llm::models::DEFAULT_MODEL.to_string(),
-            recommended:    crate::local_llm::models::MODELS.iter().map(|m| m.key.to_string()).collect(),
+            recommended:    crate::local_llm::models::all().into_iter().map(|m| m.key).collect(),
             protocol:       Protocol::OpenAiChat,
             key_slot:       String::new(),
             requires_key:   false,

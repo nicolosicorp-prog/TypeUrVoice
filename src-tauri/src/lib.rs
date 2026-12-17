@@ -422,6 +422,15 @@ async fn list_builtin_llm_models() -> Result<Vec<local_llm::models::ModelRow>, S
     Ok(local_llm::models::rows())
 }
 
+/// Fetch the hosted list of extra models (at most daily unless `force`).
+#[tauri::command]
+async fn refresh_builtin_llm_catalog(
+    force: bool,
+    http: tauri::State<'_, reqwest::Client>,
+) -> Result<local_llm::catalog::Status, String> {
+    Ok(local_llm::catalog::refresh(&http, force).await)
+}
+
 #[tauri::command]
 async fn download_builtin_llm_model(model_key: String, app: AppHandle) -> Result<(), String> {
     let info = local_llm::models::lookup(&model_key)
@@ -432,7 +441,7 @@ async fn download_builtin_llm_model(model_key: String, app: AppHandle) -> Result
         let _slot = slot;
         let app_for_progress = app.clone();
         let key_for_progress = model_key.clone();
-        let result = storage::download::download_verified(info.url, &dest, Some(info.hash), move |progress| {
+        let result = storage::download::download_verified(&info.url, &dest, Some(&info.hash), move |progress| {
             let _ = app_for_progress.emit("llm-download-progress", serde_json::json!({
                 "model": key_for_progress,
                 "progress": progress,
@@ -1969,6 +1978,7 @@ pub fn run() {
             save_user_occupation_profile,
             delete_user_occupation_profile,
             list_builtin_llm_models,
+            refresh_builtin_llm_catalog,
             download_builtin_llm_model,
             delete_builtin_llm_model,
             get_builtin_llm_status,

@@ -7,5 +7,6 @@
 //! separate process also means a model crash can never take TypeUrVoice down —
 //! the same reasoning as the osascript paste path.
 
+pub mod catalog;
 pub mod models;
 pub mod server;

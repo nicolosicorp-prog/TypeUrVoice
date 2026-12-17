@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Settings, HistoryEntry, SpeakerProfile, PermissionsState, ProviderInfo, OccupationProfile, BuiltinLlmModel, BuiltinLlmStatus, GlossaryOverview } from '../types'
+import type { Settings, HistoryEntry, SpeakerProfile, PermissionsState, ProviderInfo, OccupationProfile, BuiltinLlmModel, BuiltinLlmStatus, BuiltinLlmCatalogStatus, GlossaryOverview } from '../types'
 
 export const api = {
   getSettings: () => invoke<Settings>('get_settings'),
@@ -52,6 +52,7 @@ export const api = {
 
   // Built-in (on-device) LLM
   listBuiltinLlmModels: () => invoke<BuiltinLlmModel[]>('list_builtin_llm_models'),
+  refreshBuiltinLlmCatalog: (force: boolean) => invoke<BuiltinLlmCatalogStatus>('refresh_builtin_llm_catalog', { force }),
   downloadBuiltinLlmModel: (modelKey: string) => invoke<void>('download_builtin_llm_model', { modelKey }),
   deleteBuiltinLlmModel: (modelKey: string) => invoke<void>('delete_builtin_llm_model', { modelKey }),
   getBuiltinLlmStatus: () => invoke<BuiltinLlmStatus>('get_builtin_llm_status'),

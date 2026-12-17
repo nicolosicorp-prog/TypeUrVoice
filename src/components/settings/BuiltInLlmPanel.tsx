@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Download, Trash2, Check } from 'lucide-react'
+import { Download, Trash2, Check, RefreshCw } from 'lucide-react'
 import { listen } from '@tauri-apps/api/event'
 import { Button } from '../ui/Button'
 import { Toggle } from '../ui/Toggle'
 import { api } from '../../lib/tauri'
-import type { Settings, BuiltinLlmModel, BuiltinLlmStatus } from '../../types'
+import type { Settings, BuiltinLlmModel, BuiltinLlmStatus, BuiltinLlmCatalogStatus } from '../../types'
 
 interface Props {
   settings: Settings
@@ -18,13 +18,29 @@ export function BuiltInLlmPanel({ settings, onUpdate }: Props) {
   const [progress, setProgress] = useState<Record<string, number>>({})
   const [downloading, setDownloading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [catalog, setCatalog] = useState<BuiltinLlmCatalogStatus | null>(null)
+  const [checking, setChecking] = useState(false)
 
   const refresh = useCallback(() => {
     api.listBuiltinLlmModels().then(setModels).catch(() => {})
   }, [])
 
+  // The hosted list of extra models: checked at most once a day unless forced.
+  const checkCatalog = useCallback(async (force: boolean) => {
+    setChecking(true)
+    try {
+      setCatalog(await api.refreshBuiltinLlmCatalog(force))
+      refresh()
+    } catch (e) {
+      setCatalog(c => ({ checkedAt: c?.checkedAt ?? 0, hosted: c?.hosted ?? 0, error: String(e) }))
+    } finally {
+      setChecking(false)
+    }
+  }, [refresh])
+
   useEffect(() => {
     refresh()
+    checkCatalog(false)
     api.getBuiltinLlmStatus().then(setStatus).catch(() => {})
     const unlisten = [
       listen<BuiltinLlmStatus>('builtin-llm-status', e => setStatus(e.payload)),
@@ -41,7 +57,7 @@ export function BuiltInLlmPanel({ settings, onUpdate }: Props) {
       }),
     ]
     return () => { unlisten.forEach(p => p.then(fn => fn())) }
-  }, [refresh])
+  }, [refresh, checkCatalog])
 
   const download = async (key: string) => {
     setError(null)
@@ -111,6 +127,12 @@ export function BuiltInLlmPanel({ settings, onUpdate }: Props) {
                       background: 'rgba(107, 139, 255, 0.22)', color: 'var(--border-focus)', fontWeight: 600,
                     }}>RECOMMENDED</span>
                   )}
+                  {m.hosted && (
+                    <span title="Added after this version of TypeUrVoice was released" style={{
+                      fontSize: 10, padding: '1px 5px', borderRadius: 999,
+                      background: 'rgba(52, 211, 153, 0.18)', color: 'var(--accent-green, #34D399)', fontWeight: 600,
+                    }}>NEW</span>
+                  )}
                   <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>
                     {formatSize(m.sizeMb)} · ~{m.ramGb} GB RAM
                   </span>
@@ -148,6 +170,15 @@ export function BuiltInLlmPanel({ settings, onUpdate }: Props) {
             </div>
           )
         })}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Button onClick={() => checkCatalog(true)} disabled={checking}>
+          <RefreshCw size={12} aria-hidden /> {checking ? 'Checking…' : 'Check for new models'}
+        </Button>
+        <span role="status" style={{ fontSize: 'var(--text-xs)', color: catalog?.error ? 'var(--accent-red, #FF6B6B)' : 'var(--text-tertiary)' }}>
+          {catalogLabel(catalog)}
+        </span>
       </div>
 
       {selected && !selected.downloaded && (
@@ -207,6 +238,15 @@ export function BuiltInLlmPanel({ settings, onUpdate }: Props) {
 
 function modelName(models: BuiltinLlmModel[], key: string) {
   return models.find(m => m.key === key)?.name ?? key
+}
+
+function catalogLabel(c: BuiltinLlmCatalogStatus | null) {
+  if (!c) return ''
+  if (c.error) return 'Couldn\'t check for new models — try again later.'
+  if (!c.checkedAt) return ''
+  const when = new Date(c.checkedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  const extra = c.hosted === 0 ? 'no new models' : `${c.hosted} new model${c.hosted === 1 ? '' : 's'}`
+  return `Checked ${when} · ${extra}`
 }
 
 function formatSize(mb: number) {

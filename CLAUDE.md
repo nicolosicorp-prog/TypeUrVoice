@@ -1416,3 +1416,18 @@ Users pick up to 3 fields they dictate about; bundled vocabulary for those field
 ### Testing
 - `cargo test --lib glossary` and `profile_dictionaries` (all 24 packs load, ≥ 30 terms, no duplicates).
 - Not yet tried with a real voice: whether the longer Whisper prompt helps or adds invented words on silence.
+
+---
+
+## Hosted List of Built-in Models (December 2026)
+
+New GGUF models for the Built-in text processor can be published without a new build. The compiled-in table stays the base; a JSON list on GitHub adds to it.
+
+- **File:** `catalog/llm-models.json` in the repo, read from `https://raw.githubusercontent.com/nicolosicorp-prog/TypeUrVoice/main/catalog/llm-models.json`, so it goes live only once it's on public `main`. Format and publishing rules: `catalog/README.md`. It ships empty; a 404 counts as "no extra models".
+- **When it's fetched:** only while the Built-in panel is open (Settings → Engine), at most once a day, or on **Check for new models** (`refresh_builtin_llm_catalog(force)`). Cached in `llm-catalog.json` in the data folder, so the list works offline and after restarts. Debug builds can point elsewhere with `TYPEURVOICE_LLM_CATALOG_URL`.
+- **Trust:** every entry is checked (`catalog.rs::check`) when fetched *and* when the cache is loaded: https://huggingface.co URL ending in the file name, plain `*.gguf` file name, 64-hex SHA-256 (checked after download and before every load, like the built-in models), no reuse of a built-in key or file name, size limits. Bad entries are dropped one at a time.
+- **`minRuntime` / `LLM_RUNTIME`:** hides models the bundled llama-server can't run. `LLM_RUNTIME` (in `local_llm/models.rs`) goes up with every llama-server upgrade. The `runtime_matches_llama_tag` test fails when `LLAMA_TAG` in `scripts/build-llama-server.sh` changes until `LLM_RUNTIME` and `RUNTIME_LLAMA_TAG` are updated too.
+- **Merge rules:** built-in entries come first and always win. A model the list stops listing is kept if its file is downloaded. Never change the url/sha256 of a published key; add a new key instead.
+- **Code:** `local_llm/models.rs` (`LlmModel` is now owned + `hosted` flag; `all()`, `lookup()` return the merged list), `local_llm/catalog.rs` (fetch/check/cache). UI: "NEW" badge and a check button + status line in `BuiltInLlmPanel.tsx`. Help tab: Built-in entry + Privacy note.
+- **Tests:** `cargo test --lib local_llm` (includes `published_file_is_valid` for the repo file). Live fetch: `TYPEURVOICE_LLM_CATALOG_URL=http://127.0.0.1:8765/list.json cargo test --lib catalog_live -- --ignored --nocapture` (writes `llm-catalog.json`).
+- crash.log: `Model catalog: N hosted model(s)`, `Model catalog: check failed: …`, `Model catalog: skipped <key>: <reason>`, `Model catalog: <key> needs a newer TypeUrVoice (runtime …)`.

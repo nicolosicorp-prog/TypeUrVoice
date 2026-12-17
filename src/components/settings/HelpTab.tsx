@@ -218,6 +218,12 @@ export function HelpTab() {
           <B> Qwen3.5 9B</B> for the best Polished and Custom results.
           Every download is verified by SHA-256.
           <br /><br />
+          New models can appear without updating TypeUrVoice: while this panel is
+          open, TypeUrVoice checks our model list on GitHub (at most once a day, or
+          when you click <B>Check for new models</B>). Models added that way are
+          marked <B>NEW</B>. They download from Hugging Face and are verified the
+          same way.
+          <br /><br />
           <B>Load automatically and unload when idle</B> (default ON): the model
           starts loading the moment you press the shortcut — while you're still
           speaking — and frees its memory after a few idle minutes (you choose how
@@ -544,6 +550,7 @@ export function HelpTab() {
           'In Cloud transcription mode, audio is sent to your chosen Whisper host (OpenAI or Groq). In Local mode, audio never leaves your machine.',
           'Text processing sends only transcripts — never audio — and only to the single provider you selected (OpenAI, Anthropic, Gemini, an OpenAI-compatible host, Ollama, or LM Studio).',
           'Built-in text processing runs entirely on your Mac: the model server listens only on 127.0.0.1 (not reachable from your network) and is stopped when TypeUrVoice quits.',
+          'While the Built-in model panel is open, TypeUrVoice downloads the list of extra models from GitHub (at most once a day). Nothing is sent with that request.',
           'crash.log does not include transcripts unless Verbose diagnostics is ON.',
           'The 24-hour live model cache is stored locally (model_cache.json). It contains only model identifiers, no transcripts.',
           'TypeUrVoice has no analytics, telemetry, or accounts.',
