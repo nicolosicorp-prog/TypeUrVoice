@@ -9,8 +9,7 @@
 # then invokes bundle_dmg.sh directly with the arguments Tauri would have
 # passed, producing a proper styled drag-to-Applications installer.
 #
-# Extra arguments go to `tauri build` (scripts/release.sh passes --config to
-# also produce the signed updater archive).
+# Extra arguments go to `tauri build`.
 
 set -eu
 

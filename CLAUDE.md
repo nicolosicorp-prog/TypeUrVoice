@@ -1446,9 +1446,9 @@ Installed copies update themselves from GitHub Releases with `tauri-plugin-updat
 - Same signing certificate every release ⇒ macOS keeps the Accessibility/Microphone permissions across updates.
 
 ### Releasing (`scripts/release.sh`, `npm run release -- <version> [--notes "…"] [--publish]`)
-1. Checks: version higher than the current one, pubkey set, private key at `TAURI_SIGNING_PRIVATE_KEY_PATH` (default `~/.tauri/typeurvoice-updater.key`), `APPLE_SIGNING_IDENTITY` set (not ad-hoc), and with `--publish` that the release doesn't exist yet.
+1. Checks: version not lower than the current one (the same version re-runs a failed release), pubkey set, private key at `TAURI_SIGNING_PRIVATE_KEY_PATH` (default `~/.tauri/typeurvoice-updater.key`), `APPLE_SIGNING_IDENTITY` names a certificate in the keychain (name or SHA-1 — an unknown name makes Tauri silently sign ad-hoc), and with `--publish` that the release doesn't exist yet. Asks for the key password up front if `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` isn't set.
 2. Sets the version in `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json` (formatting kept). Commit that afterwards.
-3. `scripts/build-dmg.sh --config '{"bundle":{"createUpdaterArtifacts":true}}'` (build-dmg.sh now passes its args to `tauri build`) → DMG + `TypeUrVoice.app.tar.gz` + `.sig`. `codesign --verify` on the .app.
+3. `scripts/build-dmg.sh` → DMG. `codesign --verify` on the .app and refuses an ad-hoc signature. Then packs `TypeUrVoice.app.tar.gz` itself (`tar --no-xattrs`, .app at the top — Tauri's format) and signs it with `tauri signer sign` → `.sig`, and checks the unpacked app still verifies. Tauri's own `createUpdaterArtifacts` can't be used: it runs after Tauri's DMG step, which always fails here (issue #12).
 4. Writes everything to `src-tauri/target/release/github-release/v<version>/`: DMG, `TypeUrVoice_<v>_aarch64.app.tar.gz` (+ .sig), `latest.json` (`darwin-aarch64` → signature + release-asset URL), notes.md.
 5. `--publish` runs `gh release create v<version> --repo nicolosicorp-prog/TypeUrVoice …`. Without it, the command is printed. A release is public the moment it exists.
 

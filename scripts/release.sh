@@ -6,8 +6,9 @@
 #   npm run release -- 0.2.0 [--notes "What changed"] [--publish]
 #
 # 1. Sets the version in Cargo.toml, tauri.conf.json and package.json.
-# 2. Runs scripts/build-dmg.sh with updater archives on: the .app is also
-#    packed as TypeUrVoice.app.tar.gz and signed with the updater key.
+# 2. Runs scripts/build-dmg.sh, then packs the .app as TypeUrVoice.app.tar.gz
+#    and signs it with the updater key (Tauri's own archive step never runs:
+#    it comes after the DMG step that always fails).
 # 3. Collects the DMG, the archive and latest.json (what installed copies
 #    read) in src-tauri/target/release/github-release/v<version>/.
 # 4. With --publish: creates GitHub release v<version> with those files.
@@ -16,10 +17,11 @@
 # Needs:
 #   - the updater key: TAURI_SIGNING_PRIVATE_KEY_PATH (default
 #     ~/.tauri/typeurvoice-updater.key), its password in
-#     TAURI_SIGNING_PRIVATE_KEY_PASSWORD (the build asks otherwise), and the
+#     TAURI_SIGNING_PRIVATE_KEY_PASSWORD (asked for at the start otherwise), and the
 #     matching public key in tauri.conf.json → plugins.updater.pubkey;
-#   - APPLE_SIGNING_IDENTITY: the same certificate every release, or macOS
-#     drops the Accessibility/Microphone permissions after each update.
+#   - APPLE_SIGNING_IDENTITY: the same certificate every release (its name or
+#     SHA-1 from `security find-identity -v -p codesigning`), or macOS drops
+#     the Accessibility/Microphone permissions after each update.
 
 set -euo pipefail
 
@@ -68,6 +70,18 @@ if [ -z "${APPLE_SIGNING_IDENTITY:-}" ] || [ "${APPLE_SIGNING_IDENTITY}" = "-" ]
   echo "update would make macOS forget TypeUrVoice's Accessibility permission."
   exit 1
 fi
+# The identity must be a certificate in the keychain (its name or SHA-1);
+# otherwise the build silently falls back to ad-hoc signing.
+if ! security find-identity -v -p codesigning | grep -qF "$APPLE_SIGNING_IDENTITY"; then
+  echo "No code-signing certificate matches APPLE_SIGNING_IDENTITY=\"$APPLE_SIGNING_IDENTITY\"."
+  echo "Available: security find-identity -v -p codesigning"
+  exit 1
+fi
+# Ask for the updater key's password now, not after a 5-minute build.
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]; then
+  read -r -s -p "Updater key password: " TAURI_SIGNING_PRIVATE_KEY_PASSWORD; echo
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+fi
 if [ "$PUBLISH" = 1 ]; then
   command -v gh >/dev/null || { echo "--publish needs the GitHub CLI (gh)."; exit 1; }
   if gh release view "v$VERSION" --repo "$REPO" >/dev/null 2>&1; then
@@ -92,19 +106,34 @@ node -e '
   }' "$VERSION"
 
 # --- 2. Build ----------------------------------------------------------------
-# No stale archive from an earlier build may stand in for this one.
-rm -f "src-tauri/target/release/bundle/macos/${APP_NAME}.app.tar.gz"{,.sig}
-bash scripts/build-dmg.sh --config '{"bundle":{"createUpdaterArtifacts":true}}'
-
 ARCH="$(uname -m)"; [ "$ARCH" = "arm64" ] && ARCH="aarch64"
 BUNDLE="src-tauri/target/release/bundle"
+APP="$BUNDLE/macos/${APP_NAME}.app"
 DMG="$BUNDLE/dmg/${APP_NAME}_${VERSION}_${ARCH}.dmg"
 TARGZ="$BUNDLE/macos/${APP_NAME}.app.tar.gz"
-for f in "$DMG" "$TARGZ" "$TARGZ.sig"; do
-  [ -f "$f" ] || { echo "Missing build output: $f"; exit 1; }
-done
-codesign --verify --deep --strict "$BUNDLE/macos/${APP_NAME}.app" \
+# No stale archive from an earlier build may stand in for this one.
+rm -f "$TARGZ" "$TARGZ.sig"
+bash scripts/build-dmg.sh
+
+[ -f "$DMG" ] || { echo "Missing build output: $DMG"; exit 1; }
+codesign --verify --deep --strict "$APP" \
   || { echo "The built app's code signature doesn't verify."; exit 1; }
+if codesign -dv "$APP" 2>&1 | grep -q "Signature=adhoc"; then
+  echo "The built app is ad-hoc signed — APPLE_SIGNING_IDENTITY wasn't used."; exit 1
+fi
+
+# Updater archive. Tauri only makes it after its own DMG step, which always
+# fails here (see build-dmg.sh), so pack and sign it ourselves — same format:
+# a gzipped tar with TypeUrVoice.app at the top, minisign signature in .sig.
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$TARGZ" -C "$BUNDLE/macos" "${APP_NAME}.app"
+npx tauri signer sign "$TARGZ" >/dev/null
+[ -f "$TARGZ.sig" ] || { echo "Signing the updater archive failed (wrong key password?)."; exit 1; }
+# The archive must unpack to an app whose signature still verifies.
+CHECK="$(mktemp -d)"
+tar -xzf "$TARGZ" -C "$CHECK"
+codesign --verify --deep --strict "$CHECK/${APP_NAME}.app" \
+  || { rm -rf "$CHECK"; echo "The app inside the updater archive doesn't verify."; exit 1; }
+rm -rf "$CHECK"
 
 # --- 3. Collect ----------------------------------------------------------------
 OUT="src-tauri/target/release/github-release/v$VERSION"
