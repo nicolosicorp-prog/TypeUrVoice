@@ -13,6 +13,7 @@ mod knock;
 mod stream;
 mod hold_key;
 mod media;
+mod updates;
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -325,27 +326,21 @@ async fn test_text_processor(
         .map_err(|e| e.to_string())
 }
 
+/// "Check for updates" in Settings: check now and download a newer version.
 #[tauri::command]
-async fn check_for_updates(app: AppHandle) -> Result<UpdateStatus, String> {
-    use tauri_plugin_updater::UpdaterExt;
-
-    let updater = app.updater().map_err(|e| format!("Updater init failed: {}", e))?;
-    match updater.check().await {
-        Ok(Some(update)) => Ok(UpdateStatus {
-            available: true,
-            version: Some(update.version.clone()),
-            notes: update.body.clone(),
-        }),
-        Ok(None) => Ok(UpdateStatus { available: false, version: None, notes: None }),
-        Err(e) => Err(format!("Update check failed: {}", e)),
-    }
+async fn check_for_updates(app: AppHandle) -> Result<updates::Phase, String> {
+    Ok(updates::check_and_download(&app, true).await)
 }
 
-#[derive(serde::Serialize)]
-struct UpdateStatus {
-    available: bool,
-    version: Option<String>,
-    notes: Option<String>,
+#[tauri::command]
+async fn get_update_status(app: AppHandle) -> Result<updates::Phase, String> {
+    Ok(updates::status(&app))
+}
+
+/// Install the downloaded update and relaunch TypeUrVoice.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    updates::install_and_restart(&app).await
 }
 
 /// Model downloads in flight, by "<kind>:<key>". A second request for the
@@ -1946,6 +1941,7 @@ pub fn run() {
         .manage(shared_settings)
         .manage(shared_state)
         .manage(state::QuitFlag(std::sync::atomic::AtomicBool::new(false)))
+        .manage(updates::Updates::default())
         .manage(shared_http)
         .manage(shared_cache)
         .manage::<SharedLlm>(Arc::new(local_llm::server::LlmServer::default()))
@@ -1969,6 +1965,8 @@ pub fn run() {
             delete_local_model,
             test_text_processor,
             check_for_updates,
+            get_update_status,
+            install_update,
             list_input_devices,
             show_crash_log,
             get_active_provider_info,
@@ -2039,6 +2037,7 @@ pub fn run() {
             tauri::async_runtime::spawn(local_llm::server::run_idle_watcher(app.handle().clone()));
             knock::sync(&app.handle());
             sync_autostart(&app.handle());
+            tauri::async_runtime::spawn(updates::run_background(app.handle().clone()));
 
             eprintln!("[TypeUrVoice] App started — ready");
             Ok(())
@@ -2067,6 +2066,8 @@ pub fn run() {
                     if let Some(llm) = app.try_state::<SharedLlm>() {
                         llm.stop_now();
                     }
+                    // A downloaded update goes in on the way out.
+                    updates::install_on_exit(app);
                     // Leave without running C++ static destructors: ggml's
                     // Metal device destructor aborts (SIGABRT in
                     // ggml_metal_rsets_free) while the cached WhisperContext

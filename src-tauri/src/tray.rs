@@ -121,17 +121,25 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, settings: &crate::state::Settings)
     let recent  = MenuItem::with_id(app, "recent",   "Recent Activity", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quit    = MenuItem::with_id(app, "quit",     "Quit TypeUrVoice",   true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let update = crate::updates::ready_version(app)
+        .map(|v| MenuItem::with_id(app, "install_update", format!("Restart to Update to {v}"), true, None::<&str>))
+        .transpose()?;
 
-    Menu::with_items(app, &[
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<R>> = vec![
         &header,
-        &PredefinedMenuItem::separator(app)?,
+        &separator,
         &output_submenu,
-        &PredefinedMenuItem::separator(app)?,
+        &separator,
         &recent,
         &settings_item,
-        &PredefinedMenuItem::separator(app)?,
-        &quit,
-    ])
+        &separator,
+    ];
+    if let Some(update) = update.as_ref() {
+        items.push(update);
+    }
+    items.push(&quit);
+    Menu::with_items(app, &items)
 }
 
 /// Rebuild the tray menu to reflect current settings (e.g. output mode checkmark).
@@ -209,6 +217,15 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             if let Some(w) = app.get_webview_window("settings") {
                 let _ = w.emit("settings-changed", ());
             }
+        }
+        "install_update" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::updates::install_and_restart(&app).await {
+                    use tauri_plugin_notification::NotificationExt;
+                    let _ = app.notification().builder().title("TypeUrVoice update").body(e).show();
+                }
+            });
         }
         "quit" => {
             // Signal that this is an intentional quit, then exit

@@ -8,6 +8,9 @@
 # cleans orphan `rw.*.dmg` temp files that pile up after each failed attempt,
 # then invokes bundle_dmg.sh directly with the arguments Tauri would have
 # passed, producing a proper styled drag-to-Applications installer.
+#
+# Extra arguments go to `tauri build` (scripts/release.sh passes --config to
+# also produce the signed updater archive).
 
 set -eu
 
@@ -63,7 +66,7 @@ bash scripts/build-llama-server.sh
 echo ""
 echo "--- Step 1/3: Building .app via Tauri (DMG step expected to fail) ---"
 set +e
-npm run tauri build
+npm run tauri build -- "$@"
 set -e
 
 # 2. Sanity-check the .app actually exists. If it doesn't, something other

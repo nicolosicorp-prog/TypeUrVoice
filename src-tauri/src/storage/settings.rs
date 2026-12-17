@@ -142,6 +142,14 @@ pub fn migrate_retired_models(settings: &mut Settings) -> Option<(String, String
 mod tests {
     use super::*;
 
+    /// Settings files from before `autoUpdate` existed must get it ON.
+    #[test]
+    fn old_settings_files_get_auto_update_on() {
+        let s: crate::state::Settings = serde_json::from_str(r#"{"onboardingComplete": true}"#).unwrap();
+        assert!(s.auto_update);
+        assert!(s.onboarding_complete);
+    }
+
     #[test]
     fn migrates_legacy_data_dir_once() {
         let root = std::env::temp_dir().join(format!("tuv-migrate-{}", std::process::id()));

@@ -58,12 +58,10 @@
   },
   "plugins": {
     "updater": {
-      "active": false,
       "endpoints": [
         "https://github.com/nicolosicorp-prog/TypeUrVoice/releases/latest/download/latest.json"
       ],
-      "pubkey": "",
-      "dialog": true
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEODY2RDJDMTZCREQ5MDQKUldRRTJiMFdMRzJHN2NZSk5zdzByVmlRMnJHb3dpdkJPYUdQMkttMDVHZTJhY2xESG5ZRzJ4Tk8K"
     }
   },
   "bundle": {

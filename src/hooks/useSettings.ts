@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS: Settings = {
   secondaryShortcut: null,
   secondaryLanguage: 'en',
   primaryLanguage: 'cs',
+  autoUpdate: true,
   diagnosticsVerbose: false,
   inputDevice: null,
   customPrompt: '',

@@ -120,6 +120,7 @@ export interface Settings {
   /** Language for the primary shortcut (ISO 639-1) */
   primaryLanguage: string
   /** When true, crash.log includes transcript text previews */
+  autoUpdate: boolean
   diagnosticsVerbose: boolean
   /** Audio input device name (cpal). null ⇒ system default. */
   inputDevice: string | null
@@ -216,6 +217,17 @@ export interface PermissionsState {
 }
 
 export type TabId = 'general' | 'engine' | 'output' | 'translation' | 'summary' | 'dictionary' | 'history' | 'help'
+
+/** Mirrors updates::Phase (serde tag = "state"). */
+export type UpdatePhase =
+  | { state: 'unavailable'; reason: string }
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'upToDate' }
+  | { state: 'downloading'; version: string; progress: number }
+  | { state: 'ready'; version: string; notes: string | null }
+  | { state: 'installing'; version: string }
+  | { state: 'error'; message: string }
 
 /** Row from list_builtin_llm_models. */
 export interface BuiltinLlmModel {

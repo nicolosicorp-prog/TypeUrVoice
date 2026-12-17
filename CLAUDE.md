@@ -430,7 +430,7 @@ If HF ever re-uploads a model, the value drifts and users get `"Model verificati
 - `"updater:default"` added to `src-tauri/capabilities/default.json`.
 - `.plugin(tauri_plugin_updater::Builder::new().build())` added to the Tauri Builder chain in `lib.rs`.
 - **New command:** `check_for_updates` → `UpdateStatus { available, version, notes }`. Calls `app.updater()?.check().await`.
-- **UI:** new `UpdatesRow` component in `GeneralTab.tsx` under the System section, below "Start on login". Button → "Checking…" spinner → result line. When `active: false`, `updater.check()` returns an error and the UI surfaces "Check failed: …" — known UX quirk for this variant.
+- **UI:** new `UpdatesRow` component in `GeneralTab.tsx` under the System section, below "Start on login". Button → "Checking…" spinner → result line. When `active: false`, `updater.check()` returns an error and the UI surfaces "Check failed: …" — known UX quirk for this variant. *(Superseded — see "App Updates (December 2026)" at the end.)*
 
 ### 5. crash.log rotation + verbose-gated previews (`7db9aab`)
 
@@ -1431,3 +1431,31 @@ New GGUF models for the Built-in text processor can be published without a new b
 - **Code:** `local_llm/models.rs` (`LlmModel` is now owned + `hosted` flag; `all()`, `lookup()` return the merged list), `local_llm/catalog.rs` (fetch/check/cache). UI: "NEW" badge and a check button + status line in `BuiltInLlmPanel.tsx`. Help tab: Built-in entry + Privacy note.
 - **Tests:** `cargo test --lib local_llm` (includes `published_file_is_valid` for the repo file). Live fetch: `TYPEURVOICE_LLM_CATALOG_URL=http://127.0.0.1:8765/list.json cargo test --lib catalog_live -- --ignored --nocapture` (writes `llm-catalog.json`).
 - crash.log: `Model catalog: N hosted model(s)`, `Model catalog: check failed: …`, `Model catalog: skipped <key>: <reason>`, `Model catalog: <key> needs a newer TypeUrVoice (runtime …)`.
+
+---
+
+## App Updates (December 2026)
+
+Installed copies update themselves from GitHub Releases with `tauri-plugin-updater` (already a dependency since Phase 5). The plugin has no `active` switch in Tauri 2 (the old `active`/`dialog` keys were v1 and ignored, now removed). What turns updates on is a non-empty `plugins.updater.pubkey` in `tauri.conf.json`. Until then Settings shows "Updates aren't set up in this build." and the background loop logs `Updates: off (…)`.
+
+### In the app (`src-tauri/src/updates.rs`)
+- Setting `autoUpdate` (default true; struct-level serde default, so old files get true too, see the `old_settings_files_get_auto_update_on` test). Settings → General → System: toggle + updates row (Check for updates → Downloading n% → Restart to update).
+- Background loop: first check 60 s after launch, then every 6 h. `latest.json` comes from `https://github.com/nicolosicorp-prog/TypeUrVoice/releases/latest/download/latest.json`. A newer version is downloaded right away; the plugin verifies the Ed25519 signature and the bytes stay in memory (`Phase::Ready`). Then a notification, plus a tray item **Restart to Update to X**.
+- Install: (a) Restart to Update: refused while Recording/Processing; `update.install` runs off the main thread (when /Applications isn't writable, the plugin asks for the admin password on the main thread and waits). Then a detached `/bin/sh` waits for our pid to exit and runs `open` on the bundle, and we quit via `QuitFlag` + `app.exit(0)`. We don't use `app.restart()`: our `RunEvent::Exit` handler `_exit`s before Tauri's restart would run. (b) On any quit: `RunEvent::Exit` → `updates::install_on_exit`, only if the app's folder is writable without a password (no prompt from a dying main thread). Otherwise it stays for the next Restart to Update.
+- Only works from an `.app` bundle (never in `tauri dev`).
+- Same signing certificate every release ⇒ macOS keeps the Accessibility/Microphone permissions across updates.
+
+### Releasing (`scripts/release.sh`, `npm run release -- <version> [--notes "…"] [--publish]`)
+1. Checks: version higher than the current one, pubkey set, private key at `TAURI_SIGNING_PRIVATE_KEY_PATH` (default `~/.tauri/typeurvoice-updater.key`), `APPLE_SIGNING_IDENTITY` set (not ad-hoc), and with `--publish` that the release doesn't exist yet.
+2. Sets the version in `src-tauri/Cargo.toml`, `tauri.conf.json`, `package.json` (formatting kept). Commit that afterwards.
+3. `scripts/build-dmg.sh --config '{"bundle":{"createUpdaterArtifacts":true}}'` (build-dmg.sh now passes its args to `tauri build`) → DMG + `TypeUrVoice.app.tar.gz` + `.sig`. `codesign --verify` on the .app.
+4. Writes everything to `src-tauri/target/release/github-release/v<version>/`: DMG, `TypeUrVoice_<v>_aarch64.app.tar.gz` (+ .sig), `latest.json` (`darwin-aarch64` → signature + release-asset URL), notes.md.
+5. `--publish` runs `gh release create v<version> --repo nicolosicorp-prog/TypeUrVoice …`. Without it, the command is printed. A release is public the moment it exists.
+
+### One-time setup
+- Key pair: **done (Dec 17 2026).** Generated with `npx tauri signer generate -w ~/.tauri/typeurvoice-updater.key` (run from the project folder; asks for a password), private key chmod 600, public key in `plugins.updater.pubkey`. **The private key + password must stay backed up**: without them, installed copies can never update again. Never commit the private key.
+- Builds with a pubkey need the private key (`TAURI_SIGNING_PRIVATE_KEY_PATH` + `…_PASSWORD`) only when making updater archives; plain `npm run dmg` does not make them.
+- First installs on other Macs need a **Developer ID Application** certificate + notarization (only Apple Development certs are on this Mac). Updates themselves don't.
+- Copies installed before this change have no key, so they need one manual install of the first release built with it.
+
+crash.log: `Updates: off (…)`, `Updates: downloading X`, `Updates: X downloaded and verified (N KB)`, `Updates: Couldn't check for updates: …`, `Updates: installing X`, `Updates: installed X — relaunching`, `Updates: installed X on quit`, `Updates: X not installed on quit (the app folder needs a password) …`, `Updates: install failed: …`.

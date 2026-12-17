@@ -378,6 +378,10 @@ pub struct Settings {
     /// so shared logs don't leak dictated content.
     #[serde(default)]
     pub diagnostics_verbose: bool,
+    /// Check GitHub Releases for a new version in the background, download
+    /// it, and install it on restart / quit. No field-level serde default:
+    /// the struct-level one hands old settings files `true`.
+    pub auto_update: bool,
     /// Name of the audio input device to record from. `None` ⇒ system default.
     /// Names come from `cpal`; if the named device is missing at record time
     /// we fall back to the default and log a warning.
@@ -520,6 +524,7 @@ impl Default for Settings {
             secondary_shortcut: None,
             secondary_language: default_secondary_language(),
             primary_language: default_primary_language(),
+            auto_update: true,
             diagnostics_verbose: false,
             input_device: None,
             custom_prompt: String::new(),

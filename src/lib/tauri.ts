@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Settings, HistoryEntry, SpeakerProfile, PermissionsState, ProviderInfo, OccupationProfile, BuiltinLlmModel, BuiltinLlmStatus, BuiltinLlmCatalogStatus, GlossaryOverview } from '../types'
+import type { Settings, HistoryEntry, SpeakerProfile, PermissionsState, ProviderInfo, OccupationProfile, BuiltinLlmModel, BuiltinLlmStatus, BuiltinLlmCatalogStatus, UpdatePhase, GlossaryOverview } from '../types'
 
 export const api = {
   getSettings: () => invoke<Settings>('get_settings'),
@@ -41,9 +41,9 @@ export const api = {
   clearSpeakerProfile: () => invoke<void>('clear_speaker_profile'),
   learnSpeakerProfileNow: () => invoke<SpeakerProfile>('learn_speaker_profile_now'),
 
-  checkForUpdates(): Promise<{ available: boolean; version: string | null; notes: string | null }> {
-    return invoke('check_for_updates')
-  },
+  checkForUpdates: () => invoke<UpdatePhase>('check_for_updates'),
+  getUpdateStatus: () => invoke<UpdatePhase>('get_update_status'),
+  installUpdate: () => invoke<void>('install_update'),
 
   listInputDevices: () => invoke<string[]>('list_input_devices'),
   showCrashLog: () => invoke<void>('show_crash_log'),

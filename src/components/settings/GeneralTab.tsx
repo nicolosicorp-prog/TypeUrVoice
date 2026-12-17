@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { Toggle } from '../ui/Toggle'
@@ -6,7 +7,7 @@ import { Section } from '../ui/Section'
 import { RadioCard, RadioCardGroup } from '../ui/RadioCard'
 import { LANGUAGES } from '../../lib/constants'
 import { api } from '../../lib/tauri'
-import type { KnockLanguage, KnockPattern, KnockSensitivity, MediaWhileRecording, Settings } from '../../types'
+import type { KnockLanguage, KnockPattern, KnockSensitivity, MediaWhileRecording, Settings, UpdatePhase } from '../../types'
 
 interface Props {
   settings: Settings
@@ -184,6 +185,12 @@ export function GeneralTab({ settings, onUpdate }: Props) {
           description="Launch TypeUrVoice when you log in"
           checked={settings.startOnLogin}
           onChange={val => onUpdate({ startOnLogin: val })}
+        />
+        <Toggle
+          label="Update automatically"
+          description="Download new versions from GitHub in the background. They install when you quit or restart TypeUrVoice."
+          checked={settings.autoUpdate}
+          onChange={val => onUpdate({ autoUpdate: val })}
         />
         <UpdatesRow />
         <Toggle
@@ -392,48 +399,80 @@ function CrashLogRow() {
 }
 
 function UpdatesRow() {
-  const [checking, setChecking] = useState(false)
-  const [result, setResult] = useState<string | null>(null)
+  const [phase, setPhase] = useState<UpdatePhase>({ state: 'idle' })
+  const [installError, setInstallError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.getUpdateStatus().then(setPhase).catch(() => {})
+    const unlisten = listen<UpdatePhase>('update-status', e => setPhase(e.payload))
+    return () => { unlisten.then(fn => fn()) }
+  }, [])
 
   const check = async () => {
-    setChecking(true)
-    setResult(null)
+    setInstallError(null)
     try {
-      const r = await api.checkForUpdates()
-      if (r.available) {
-        setResult(`Update available: v${r.version}`)
-      } else {
-        setResult('You are on the latest version.')
-      }
+      setPhase(await api.checkForUpdates())
     } catch (e) {
-      setResult(`Check failed: ${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setChecking(false)
+      setPhase({ state: 'error', message: String(e) })
     }
   }
 
+  const install = async () => {
+    setInstallError(null)
+    try {
+      await api.installUpdate()
+    } catch (e) {
+      setInstallError(String(e))
+    }
+  }
+
+  const busy = phase.state === 'checking' || phase.state === 'downloading' || phase.state === 'installing'
+  const message = (() => {
+    switch (phase.state) {
+      case 'unavailable': return phase.reason
+      case 'checking': return 'Checking…'
+      case 'upToDate': return 'You are on the latest version.'
+      case 'downloading': return `Downloading ${phase.version}… ${Math.round(phase.progress * 100)}%`
+      case 'ready': return `Version ${phase.version} is ready. It installs when you quit, or restart now.`
+      case 'installing': return `Installing ${phase.version}…`
+      case 'error': return phase.message
+      default: return null
+    }
+  })()
+  const buttonStyle = {
+    padding: '6px 12px',
+    background: 'transparent',
+    color: 'var(--text-primary)',
+    border: '1px solid var(--border-default)',
+    borderRadius: 'var(--radius)',
+    cursor: busy ? 'wait' : 'pointer',
+    fontSize: 'var(--text-sm)',
+    flexShrink: 0,
+  } as const
+
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', marginTop: 'var(--sp-3)' }}>
-      <button
-        type="button"
-        onClick={check}
-        disabled={checking}
-        style={{
-          padding: '6px 12px',
-          background: 'transparent',
-          color: 'var(--text-primary)',
-          border: '1px solid var(--border-default)',
-          borderRadius: 'var(--radius)',
-          cursor: checking ? 'wait' : 'pointer',
-          fontSize: 'var(--text-sm)',
-        }}
-      >
-        {checking ? 'Checking…' : 'Check for updates'}
-      </button>
-      {result && (
-        <span style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-sm)' }} role="status">
-          {result}
-        </span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-3)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
+        {phase.state === 'ready' ? (
+          <button type="button" onClick={install} style={{ ...buttonStyle, borderColor: 'var(--border-focus)' }}>
+            Restart to update
+          </button>
+        ) : (
+          <button type="button" onClick={check} disabled={busy || phase.state === 'unavailable'} style={buttonStyle}>
+            {phase.state === 'checking' ? 'Checking…' : 'Check for updates'}
+          </button>
+        )}
+        {message && (
+          <span
+            role="status"
+            style={{ color: phase.state === 'error' ? 'var(--accent-red, #FF6B6B)' : 'var(--text-tertiary)', fontSize: 'var(--text-sm)' }}
+          >
+            {message}
+          </span>
+        )}
+      </div>
+      {installError && (
+        <span role="alert" style={{ color: 'var(--accent-red, #FF6B6B)', fontSize: 'var(--text-sm)' }}>{installError}</span>
       )}
     </div>
   )

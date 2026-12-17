@@ -113,9 +113,18 @@ export function HelpTab() {
         <Field name="Start on login">
           Launch TypeUrVoice automatically when you log in to your Mac.
         </Field>
+        <Field name="Update automatically">
+          When ON (the default), TypeUrVoice looks for a new version on GitHub a
+          minute after launch and then every 6 hours, and downloads it in the
+          background. Every update is signed; one that isn't signed by us is refused.
+          Nothing installs while you're dictating: the new version goes in when you
+          quit, or right away when you choose <B>Restart to Update</B> in the menu bar
+          or here. Your settings, history, models and permissions stay as they are.
+        </Field>
         <Field name="Check for updates">
-          Looks for a newer release. If updates are not yet active for your build,
-          you'll see a "Check failed" message — that's expected, not a bug.
+          Looks for a new version now and downloads it. Once it's downloaded, the button
+          becomes <B>Restart to update</B>. If TypeUrVoice is in a folder you can't write
+          to, macOS asks for your password when it installs.
         </Field>
         <Field name="Verbose diagnostics">
           When ON, the local <B>crash.log</B> file includes short transcript previews,
@@ -553,6 +562,7 @@ export function HelpTab() {
           'While the Built-in model panel is open, TypeUrVoice downloads the list of extra models from GitHub (at most once a day). Nothing is sent with that request.',
           'crash.log does not include transcripts unless Verbose diagnostics is ON.',
           'The 24-hour live model cache is stored locally (model_cache.json). It contains only model identifiers, no transcripts.',
+          'With Update automatically on, TypeUrVoice downloads the latest-release file from GitHub every few hours. Nothing is sent with that request.',
           'TypeUrVoice has no analytics, telemetry, or accounts.',
         ]} />
       </Section>
