@@ -1452,6 +1452,11 @@ Installed copies update themselves from GitHub Releases with `tauri-plugin-updat
 4. Writes everything to `src-tauri/target/release/github-release/v<version>/`: DMG, `TypeUrVoice_<v>_aarch64.app.tar.gz` (+ .sig), `latest.json` (`darwin-aarch64` → signature + release-asset URL), notes.md.
 5. `--publish` runs `gh release create v<version> --repo nicolosicorp-prog/TypeUrVoice …`. Without it, the command is printed. A release is public the moment it exists.
 
+### DMG contents (fixed Dec 17 2026)
+- `build-dmg.sh` used `bundle_dmg.sh --sandbox-safe`, which builds the image with `hdiutil makehybrid`; that writes Finder information onto every file, so the app inside the DMG (and a copy dragged out of it) failed `codesign --verify --strict` ("resource fork, Finder information, or similar detritus not allowed"). Dropped the flag.
+- The DMG is now built from a staging folder holding only the .app (release.sh leaves the updater archive in `bundle/macos/`), and build-dmg.sh mounts the result and fails unless it holds exactly `Applications` + `TypeUrVoice.app` and the app passes the strict check.
+- `TYPEURVOICE_DMG_ONLY=1 bash scripts/build-dmg.sh` repackages the existing .app without building — used to replace the v0.2.0 DMG (`gh release upload v0.2.0 <dmg> --clobber`) with the exact released app (same CDHash).
+
 ### One-time setup
 - Key pair: **done (Dec 17 2026).** Generated with `npx tauri signer generate -w ~/.tauri/typeurvoice-updater.key` (run from the project folder; asks for a password), private key chmod 600, public key in `plugins.updater.pubkey`. **The private key + password must stay backed up**: without them, installed copies can never update again. Never commit the private key.
 - Builds with a pubkey need the private key (`TAURI_SIGNING_PRIVATE_KEY_PATH` + `…_PASSWORD`) only when making updater archives; plain `npm run dmg` does not make them.

@@ -57,6 +57,9 @@ export OBJCFLAGS="${OBJCFLAGS:-} ${PREFIX_MAP}"
 
 # 0. Bundled llama-server sidecar (Built-in text processor). No-op when the
 # pinned build already exists; Tauri's externalBin step fails without it.
+# TYPEURVOICE_DMG_ONLY=1 repackages the existing .app without building
+# (e.g. to replace a release's DMG with the exact app that was released).
+if [ "${TYPEURVOICE_DMG_ONLY:-0}" != 1 ]; then
 echo ""
 echo "--- Step 0/3: llama-server sidecar ---"
 bash scripts/build-llama-server.sh
@@ -67,6 +70,7 @@ echo "--- Step 1/3: Building .app via Tauri (DMG step expected to fail) ---"
 set +e
 npm run tauri build -- "$@"
 set -e
+fi
 
 # 2. Sanity-check the .app actually exists. If it doesn't, something other
 # than the DMG step failed and we should bail loud.
@@ -78,7 +82,7 @@ if [ ! -d "${MACOS_DIR}/${APP_NAME}.app" ]; then
 fi
 
 # 3. Clean orphan temp files that Tauri's failed DMG attempts leave behind.
-# Without this the source folder bloats and --sandbox-safe would package them.
+# They pile up after failed attempts.
 orphan_count="$(find "${MACOS_DIR}" -maxdepth 1 -name 'rw.*.dmg' | wc -l | tr -d ' ')"
 if [ "${orphan_count}" -gt 0 ]; then
   echo ""
@@ -93,7 +97,6 @@ if mount | grep -q "/Volumes/${APP_NAME}"; then
 fi
 
 # 4. Invoke bundle_dmg.sh directly with Tauri's intended arguments.
-# --sandbox-safe avoids the RW-mount path that races on low-disk / Sonoma+.
 # --skip-jenkins skips the AppleScript icon-positioning dance (brittle, and
 # the result is functionally identical — a drop-target Applications link).
 echo ""
@@ -101,6 +104,15 @@ echo "--- Step 2/3: Packaging DMG ---"
 cd "${DMG_DIR}"
 rm -f "${DMG_NAME}"
 
+# Stage only the .app: anything else in bundle/macos (an updater archive
+# from scripts/release.sh, say) would otherwise end up in the DMG.
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/typeurvoice-dmg.XXXXXX")"
+trap 'rm -rf "${STAGE}"' EXIT
+ditto "../macos/${APP_NAME}.app" "${STAGE}/${APP_NAME}.app"
+
+# No --sandbox-safe: that mode builds the image with `hdiutil makehybrid`,
+# which writes Finder information onto every file, and a signed app with
+# Finder info fails `codesign --verify --strict`.
 bash ./bundle_dmg.sh \
   --volname "${APP_NAME}" \
   --window-pos 200 120 \
@@ -108,10 +120,19 @@ bash ./bundle_dmg.sh \
   --icon-size 100 \
   --icon "${APP_NAME}.app" 150 190 \
   --app-drop-link 450 190 \
-  --sandbox-safe \
   --skip-jenkins \
   "${DMG_NAME}" \
-  "../macos/"
+  "${STAGE}/"
+
+# The app inside the DMG must be exactly what was signed.
+MNT="$(mktemp -d "${TMPDIR:-/tmp}/typeurvoice-mnt.XXXXXX")"
+hdiutil attach -nobrowse -readonly -mountpoint "${MNT}" "${DMG_NAME}" >/dev/null
+DMG_OK=1
+[ "$(ls -A "${MNT}" | grep -v '^\.' | sort | tr '\n' ' ')" = "Applications ${APP_NAME}.app " ] || { echo "ERROR: unexpected files in the DMG:"; ls -A "${MNT}"; DMG_OK=0; }
+codesign --verify --deep --strict "${MNT}/${APP_NAME}.app" || { echo "ERROR: the app inside the DMG fails codesign --verify --strict."; DMG_OK=0; }
+hdiutil detach "${MNT}" >/dev/null 2>&1 || hdiutil detach "${MNT}" -force >/dev/null 2>&1 || true
+rmdir "${MNT}" 2>/dev/null || true
+[ "${DMG_OK}" = 1 ] || exit 1
 
 # 5. Summary.
 echo ""
