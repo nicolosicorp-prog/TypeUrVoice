@@ -294,14 +294,41 @@ fn dir_writable(dir: &std::path::Path) -> bool {
     ok
 }
 
+/// `sh -c` script: $1 our pid, $2 the .app, $3 crash.log, $4 `open`.
+///
+/// For a moment after our pid is gone, macOS still lists the app as running.
+/// `open` then messages the dead copy instead of starting the new one and
+/// fails with error -600 (seen on the 0.2.0 → 0.2.1 update), so give it a
+/// moment and retry until it works.
+const RELAUNCH_SCRIPT: &str = r#"
+while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+sleep 0.5
+n=1
+until "$4" "$2"; do
+  if [ "$n" -ge 20 ]; then
+    echo "[$(date +%s)] Updates: couldn't reopen the app after $n tries" >> "$3"
+    exit 1
+  fi
+  n=$((n + 1))
+  sleep 0.5
+done
+if [ "$n" -gt 1 ]; then
+  echo "[$(date +%s)] Updates: reopened the app on try $n" >> "$3"
+fi
+"#;
+
 /// Open the (new) app once this process is gone. A detached shell waits for
 /// our pid to exit, so `open` starts a fresh copy instead of focusing us.
 fn relaunch_after_exit() {
     let Some(bundle) = bundle_path() else { return };
-    let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; /usr/bin/open "$2""#;
+    let log = crate::storage::settings::typeurvoice_data_dir()
+        .map(|d| d.join("crash.log"))
+        .unwrap_or_else(|_| "/dev/null".into());
     let spawned = std::process::Command::new("/bin/sh")
-        .args(["-c", script, "sh", &std::process::id().to_string()])
+        .args(["-c", RELAUNCH_SCRIPT, "sh", &std::process::id().to_string()])
         .arg(&bundle)
+        .arg(&log)
+        .arg("/usr/bin/open")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -317,4 +344,40 @@ fn quit<R: Runtime>(app: &AppHandle<R>) {
         flag.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     app.exit(0);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::RELAUNCH_SCRIPT;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    /// `open` fails while macOS still lists the old copy; the script retries.
+    #[test]
+    fn relaunch_retries_until_open_succeeds() {
+        let dir = std::env::temp_dir().join(format!("typeurvoice relaunch {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Stand-in for `open`: notes each call, succeeds on the third.
+        let opener = dir.join("open");
+        std::fs::write(&opener, "#!/bin/sh\necho x >> \"$1.calls\"\n[ $(wc -l < \"$1.calls\") -ge 3 ]\n").unwrap();
+        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (app, log) = (dir.join("My App.app"), dir.join("crash.log"));
+
+        // A process that has already exited stands in for the old copy.
+        let mut old = Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = old.id().to_string();
+        old.wait().unwrap();
+
+        let status = Command::new("/bin/sh")
+            .args(["-c", RELAUNCH_SCRIPT, "sh", &pid])
+            .args([&app, &log, &opener])
+            .status().unwrap();
+        let calls = std::fs::read_to_string(dir.join("My App.app.calls")).unwrap().lines().count();
+        let logged = std::fs::read_to_string(&log).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(status.success());
+        assert_eq!(calls, 3);
+        assert!(logged.contains("reopened the app on try 3"), "{logged}");
+    }
 }
