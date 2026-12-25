@@ -1,6 +1,6 @@
 [package]
 name = "typeurvoice"
-version = "0.2.1"
+version = "0.2.2"
 description = "TypeUrVoice — Intelligent Voice-to-Text for Desktop"
 authors = ["TypeUrVoice"]
 edition = "2021"
