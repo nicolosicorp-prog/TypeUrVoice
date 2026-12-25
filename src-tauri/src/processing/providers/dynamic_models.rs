@@ -116,6 +116,35 @@ pub async fn fetch_models(slot: &str, http: &reqwest::Client) -> Result<Vec<Stri
     Ok(models)
 }
 
+/// Turn a non-2xx /models response into an error the user can act on.
+async fn refused(response: reqwest::Response) -> anyhow::Error {
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    // Status only: the reason can quote part of the key, and users share crash.log.
+    crate::log_to_file(&format!("Model list: provider returned {status}"));
+    anyhow::anyhow!(refused_message(status, &body))
+}
+
+/// The provider's own reason matters: a 401 can mean a revoked key or a
+/// restricted one that may not list models, and the fix differs.
+fn refused_message(status: u16, body: &str) -> String {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let reason = json["error"]["message"].as_str()
+        .or_else(|| json["error"].as_str())
+        .map(|m| m.trim().chars().take(300).collect::<String>())
+        .filter(|m| !m.is_empty());
+    let what = match status {
+        401 | 403 => format!("The provider refused your saved API key ({status})."),
+        429 => "The provider is limiting requests (429). Try again later.".to_string(),
+        _ => format!("The provider couldn't list its models ({status})."),
+    };
+    match reason {
+        Some(r) => format!("{what} It says: {r}"),
+        None if matches!(status, 401 | 403) => format!("{what} Remove it above and paste a new one."),
+        None => what,
+    }
+}
+
 #[derive(Deserialize)]
 struct OpenAiModelsResponse {
     data: Vec<OpenAiModel>,
@@ -131,7 +160,7 @@ async fn fetch_openai_style(http: &reqwest::Client, url: &str, api_key: &str) ->
         .timeout(std::time::Duration::from_secs(15))
         .send().await?;
     if !response.status().is_success() {
-        return Err(anyhow::anyhow!("Models endpoint returned {}", response.status().as_u16()));
+        return Err(refused(response).await);
     }
     let parsed: OpenAiModelsResponse = response.json().await?;
     let mut ids: Vec<String> = parsed.data.into_iter().map(|m| m.id).collect();
@@ -155,7 +184,7 @@ async fn fetch_anthropic(http: &reqwest::Client, api_key: &str) -> Result<Vec<St
         .timeout(std::time::Duration::from_secs(15))
         .send().await?;
     if !response.status().is_success() {
-        return Err(anyhow::anyhow!("Anthropic /models returned {}", response.status().as_u16()));
+        return Err(refused(response).await);
     }
     let parsed: AnthropicModelsResponse = response.json().await?;
     let mut ids: Vec<String> = parsed.data.into_iter().map(|m| m.id).collect();
@@ -168,6 +197,7 @@ struct GeminiModelsResponse {
     models: Vec<GeminiModel>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GeminiModel {
     name: String,  // "models/gemini-2.5-flash"
     #[serde(default)]
@@ -175,14 +205,18 @@ struct GeminiModel {
 }
 
 async fn fetch_gemini(http: &reqwest::Client, api_key: &str) -> Result<Vec<String>> {
-    let response = http.get("https://generativelanguage.googleapis.com/v1beta/models")
-        .bearer_auth(api_key)
+    // Default page size is 50, fewer than Google lists.
+    let response = http.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
+        .header(super::gemini::API_KEY_HEADER, api_key)
         .timeout(std::time::Duration::from_secs(15))
         .send().await?;
     if !response.status().is_success() {
-        return Err(anyhow::anyhow!("Gemini /models returned {}", response.status().as_u16()));
+        return Err(refused(response).await);
     }
-    let parsed: GeminiModelsResponse = response.json().await?;
+    Ok(gemini_text_models(response.json().await?))
+}
+
+fn gemini_text_models(parsed: GeminiModelsResponse) -> Vec<String> {
     let mut ids: Vec<String> = parsed.models.into_iter()
         // Keep only models that support generateContent (skip embedding-only models, etc.)
         .filter(|m| m.supported_generation_methods.is_empty()
@@ -190,5 +224,35 @@ async fn fetch_gemini(http: &reqwest::Client, api_key: &str) -> Result<Vec<Strin
         .map(|m| m.name.trim_start_matches("models/").to_string())
         .collect();
     ids.sort();
-    Ok(ids)
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gemini_text_models, refused_message};
+
+    #[test]
+    fn gemini_list_leaves_out_models_that_cannot_write_text() {
+        let list = serde_json::from_str(r#"{"models":[
+            {"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent","countTokens"]},
+            {"name":"models/gemini-embedding-001","supportedGenerationMethods":["embedContent"]}
+        ]}"#).unwrap();
+        assert_eq!(gemini_text_models(list), ["gemini-3.5-flash-lite"]);
+    }
+
+    #[test]
+    fn refused_message_passes_on_the_providers_reason() {
+        let body = r#"{"error":{"message":"Incorrect API key provided: sk-***0000.","code":"invalid_api_key"}}"#;
+        let m = refused_message(401, body);
+        assert!(m.contains("refused your saved API key (401)"), "{m}");
+        assert!(m.contains("Incorrect API key provided"), "{m}");
+        // Some providers send the reason as a plain string.
+        assert!(refused_message(403, r#"{"error":"No access"}"#).ends_with("No access"));
+    }
+
+    #[test]
+    fn refused_message_without_a_reason() {
+        assert!(refused_message(401, "").contains("paste a new one"));
+        assert!(refused_message(500, "<html>").contains("(500)"));
+    }
 }

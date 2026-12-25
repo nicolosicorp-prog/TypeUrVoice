@@ -790,7 +790,7 @@ Each OpenAI-compatible preset has its own slot (option `c` from the implementati
 **Tauri commands** all grew a `slot: String` parameter: `save_api_key`, `get_api_key`, `delete_api_key`, `test_api_key`. `test_provider_key` in `transcription/cloud.rs` probes the right endpoint per slot:
 - `openai` / `compat:*` → `GET /models` with Bearer key
 - `anthropic` → tiny `POST /v1/messages` with `max_tokens: 1` (no reliable GET /models)
-- `gemini` → `GET /v1beta/models` with Bearer key
+- `gemini` → `GET /v1beta/models` with an `x-goog-api-key` header (a Bearer API key always gets 401 from Google; fixed Dec 2026)
 - `compat:custom` → can't probe without a known URL; returns false
 
 ### Dynamic model catalogue (E8)

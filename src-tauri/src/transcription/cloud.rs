@@ -141,7 +141,7 @@ pub async fn test_provider_key(slot: &str, api_key: &str, http: &reqwest::Client
 
     if slot == "gemini" {
         let response = http.get("https://generativelanguage.googleapis.com/v1beta/models")
-            .bearer_auth(api_key)
+            .header(crate::processing::providers::gemini::API_KEY_HEADER, api_key)
             .timeout(TIMEOUT)
             .send().await?;
         return Ok(response.status().is_success());

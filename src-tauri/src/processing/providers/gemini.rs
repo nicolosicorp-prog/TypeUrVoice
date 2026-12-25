@@ -7,8 +7,7 @@
 //!   innocuous transcripts get blocked as "harassment" / "dangerous_content".
 //!   This is a transcription tool: the user is dictating their own words, so
 //!   we set every category to BLOCK_NONE.
-//! - Auth: `Authorization: Bearer <key>` works (cleaner than `?key=...` in URL,
-//!   keeps the key out of logs).
+//! - Auth: the `x-goog-api-key` header (see `API_KEY_HEADER`).
 //! - Endpoint takes the model name in the URL path:
 //!   https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent
 
@@ -17,7 +16,12 @@ use anyhow::Result;
 use reqwest::RequestBuilder;
 use serde::Deserialize;
 
+/// Google reads `Authorization: Bearer` as an OAuth token and answers 401 even
+/// for a valid API key. `?key=` works too, but puts the key in URLs and logs.
+pub const API_KEY_HEADER: &str = "x-goog-api-key";
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GeminiResponse {
     #[serde(default)]
     candidates: Vec<Candidate>,
@@ -27,6 +31,7 @@ struct GeminiResponse {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Candidate {
     #[serde(default)]
     content: Option<Content>,
@@ -100,7 +105,7 @@ pub fn build_request(
     let mut req = http.post(&url).json(&body);
 
     if let Some(key) = &cfg.api_key {
-        req = req.bearer_auth(key);
+        req = req.header(API_KEY_HEADER, key);
     }
 
     req
@@ -130,4 +135,17 @@ pub fn parse_response(raw_body: &str) -> Result<String> {
         .join("");
 
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_fields_are_camel_case() {
+        let r: GeminiResponse = serde_json::from_str(
+            r#"{"candidates":[{"content":{"parts":[{"text":"Ahoj"}]},"finishReason":"SAFETY"}]}"#,
+        ).unwrap();
+        assert_eq!(r.candidates[0].finish_reason.as_deref(), Some("SAFETY"));
+    }
 }
