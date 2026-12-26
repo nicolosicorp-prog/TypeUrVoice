@@ -59,6 +59,46 @@ fn from_text(text: &str, known: &[&str]) -> Option<&'static str> {
     (code != "en" && confidence >= MIN_OWN_CONFIDENCE).then_some(code)
 }
 
+/// Everyday Czech and Slovak words written without accents that are not
+/// English words. Leave out anything that is both ("to", "ten", "den", "pan",
+/// "ale", "no", "co", "super"). Accented words don't need to be listed.
+const CS_SK_WORDS: &[&str] = &[
+    // answers, greetings, interjections
+    "ano", "ne", "jo", "nie", "hej", "ahoj", "nazdar", "zdar", "hotovo", "pravda", "pozor", "pomoc",
+    "souhlas", "konec", "dobre", "dobra", "jasne", "fajn",
+    // questions
+    "kdo", "kde", "kdy", "kam", "jak", "kolik", "odkud", "kto", "kedy", "ako", "kolko",
+    // to be, to have, to want
+    "je", "jsem", "jsi", "jsme", "jste", "jsou", "nejsem", "nejsou", "som", "sme", "ste",
+    "bude", "budu", "budou", "budeme", "budete", "nebude", "nebudu", "budem", "byl", "byla", "bylo", "byly",
+    "chci", "nechci", "chceme", "chcem", "nechcem", "mohu", "mohou", "nemohu", "nejde", "jde", "jdu", "jdeme",
+    "funguje", "nefunguje", "platit",
+    // instructions
+    "uprav", "oprav", "zkus", "zavolej", "zapni", "vypni", "sprav", "skus", "zavolaj",
+    // little words
+    "tady", "tam", "tohle", "toho", "tomu", "teda", "tedy", "taky", "nebo", "alebo", "jestli", "aby", "kdyby",
+    "asi", "pak", "potom", "hned", "zase", "znova", "znovu", "dnes", "dneska", "teraz",
+    "nic", "moc", "trochu", "jenom", "iba", "bez", "jeho", "jejich", "nikdo", "nikdy", "nikto", "jeden", "jedna", "dva",
+];
+
+/// Words that mark a text as English whatever else is in it.
+const EN_WORDS: &[&str] = &[
+    "the", "is", "are", "was", "and", "of", "you", "your", "it", "this", "that", "these", "in", "for", "with",
+    "not", "can", "will", "have", "has", "we", "they", "he", "she", "me", "what", "how", "why", "when", "where",
+    "who", "yes", "please", "an", "at", "from", "be", "if", "or", "but", "so", "there",
+];
+
+/// Czech or Slovak without a single accent ("Ano.", "Kdo to bude platit?"):
+/// too little for letter statistics, so go by the words.
+fn by_words(text: &str, known: &[&str]) -> Option<String> {
+    let code = known.iter().find(|l| matches!(**l, "cs" | "sk"))?;
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let hits = words.iter().filter(|w| CS_SK_WORDS.contains(w)).count();
+    let english = words.iter().any(|w| EN_WORDS.contains(w));
+    (hits > 0 && !english && hits * 5 >= words.len()).then(|| code.to_string())
+}
+
 /// "Děkuji." or "Dobrý den" on the English shortcut: too short to go by words,
 /// but no English word is spelled with those letters. Returns the user's other
 /// language. Letters that English borrows (café, naïve, façade) don't count.
@@ -80,7 +120,7 @@ pub(crate) fn spoken(text: &str, reported: &[String], requested: Option<&str>, k
         return Some(code.to_string());
     }
     if requested == Some("en") {
-        if let Some(code) = short_and_not_english(text, known) {
+        if let Some(code) = short_and_not_english(text, known).or_else(|| by_words(text, known)) {
             return Some(code);
         }
     }
@@ -142,8 +182,8 @@ mod tests {
 
     #[test]
     fn short_text_relies_on_the_api() {
-        assert_eq!(spoken("Ano.", &heard(&["cs"]), Some("en")).as_deref(), Some("cs"));
-        assert_eq!(spoken("Ano.", &[], Some("en")), None);
+        assert_eq!(spoken("Super.", &heard(&["cs"]), Some("en")).as_deref(), Some("cs"));
+        assert_eq!(spoken("Super.", &[], Some("en")), None);
         // English loanwords on the Czech shortcut are not a language switch.
         assert_eq!(spoken("Deploy.", &heard(&["en"]), Some("cs")), None);
     }
@@ -158,6 +198,24 @@ mod tests {
         }
         // On the Czech shortcut there is nothing to translate.
         assert_eq!(spoken("Děkuji.", &heard(&["cs"]), Some("cs")), None);
+    }
+
+    #[test]
+    fn czech_without_accents_is_noticed() {
+        for text in [
+            "Ano.", "Ne.", "Jo.", "Ahoj!", "Hotovo.", "Pravda.", "Tak jo.", "Ano, ano.", "Kde to je?",
+            "Kdo to bude platit?", "Uprav ten button v headeru.", "To nefunguje.",
+        ] {
+            assert_eq!(spoken(text, &heard(&["en"]), Some("en")).as_deref(), Some("cs"), "{text}");
+        }
+        for text in [
+            "Yes.", "No.", "OK.", "Super.", "Hello.", "Done.", "Stop.", "To do.", "On top.", "Ten.",
+            "Push it to main.", "Say ahoj to the team.", "Deploy.", "Hey.", "Go on.",
+        ] {
+            assert!(matches!(spoken(text, &heard(&["en"]), Some("en")).as_deref(), None | Some("en")), "{text}");
+        }
+        // Only for people who dictate in Czech or Slovak.
+        assert_eq!(super::spoken("Ne.", &[], Some("en"), &["de", "en"]), None);
     }
 
     #[test]

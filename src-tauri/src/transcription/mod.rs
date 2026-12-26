@@ -485,9 +485,15 @@ mod settle_language_tests {
 
         let Ok(url) = std::env::var("TYPEURVOICE_LLM_URL") else { return };
         let rt = tokio::runtime::Runtime::new().unwrap();
-        for id in std::env::var("TYPEURVOICE_IDS").unwrap_or_default().split(',') {
-            let raw = &rows.iter().find(|r| r.0.to_string() == id.trim()).expect("no such id").1;
-            let (spoken, requested) = settle(Engine::Cloud, "en", raw, &[]);
+        let mut texts: Vec<(String, String)> = std::env::var("TYPEURVOICE_IDS").unwrap_or_default()
+            .split(',').filter(|id| !id.trim().is_empty())
+            .map(|id| (id.to_string(), rows.iter().find(|r| r.0.to_string() == id.trim()).expect("no such id").1.clone()))
+            .collect();
+        // TYPEURVOICE_TEXTS='Ano.|Hotovo.': any other text.
+        texts.extend(std::env::var("TYPEURVOICE_TEXTS").unwrap_or_default()
+            .split('|').filter(|t| !t.is_empty()).map(|t| ("-".to_string(), t.to_string())));
+        for (id, raw) in &texts {
+            let (spoken, requested) = settle(Engine::Cloud, "en", raw, &["en"]);
             // What run_pipeline does with the result.
             let settings = Settings {
                 text_processor: crate::state::TextProcessor::BuiltIn, text_processor_url: url.clone(),
