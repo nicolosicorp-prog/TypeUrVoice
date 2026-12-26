@@ -1219,11 +1219,24 @@ The app, crate, bundle and data folder are now **TypeUrVoice** (was VoiceInk). H
 - `transcription/local.rs::spoken_language_if_different()` — when a language is forced and there are ≥2 s of audio, runs `pcm_to_mel` + `lang_detect` first. If `should_use_spoken_language()` (in `transcription/mod.rs`, unit-tested) says so, Whisper transcribes in the detected language instead. Rule: detected p ≥ 0.70, requested p ≤ 0.10, and the pair is not cs/sk.
 - `TranscriptionResult::requested_language` is set when that happens. `lib.rs` then sets `source_language` to the spoken language and turns on translation into the requested one. The shortcut's language is always the output language; it overrides the Settings translation target.
 - `processing::process` skips the LLM translation call when source == target (it used to translate en → en).
-- Cloud engine unchanged (the APIs don't return language probabilities).
+- Cloud engine: not covered here, see "Spoken-Language Check for Cloud (Dec 26 2026)" below.
 - Cost: one extra encoder pass, ~0.6 s on M4 Pro with turbo-q5 (6 s clip: 0.68 s → 1.28 s).
 - Bench any language: `TYPEURVOICE_BENCH_WAV=… TYPEURVOICE_BENCH_LANG=en cargo test --release --lib bench_local -- --ignored --nocapture`.
 
 crash.log: `Language check: requested=en p=0.00, detected=cs p=1.00 → transcribing as spoken`, `Language switch: spoke cs with en requested — translating to en`.
+
+### Spoken-Language Check for Cloud (Dec 26 2026)
+**Bug:** with the Cloud engine, Czech on the English shortcut was pasted in Czech, every time. `cloud.rs` read a `language` field `gpt-transcribe` never sends and fell back to `"en"`, and `requested_language` was always None, so nothing was translated. The cleanup prompt also claimed the Czech was English; the model translated it and the Clean guard rejected that (`Clean guard: LLM output rejected`).
+
+**Fix:**
+- `gpt-transcribe` gets its hints as `languages[]` (requested language first, then the shortcut languages; the docs say not to send `language`) and reports what it heard in `languages: [{code}]` (may be empty). It supports `response_format=json` only. Other models still get the single `language` and report nothing.
+- `transcription/language.rs::spoken()` decides from the text (`whatlang`, confidence ≥ 0.8, ≥ 3 words; if unsure, again among the user's own languages with ≥ 0.5, never trusted for English) and then from what the API heard. One or two English words on another shortcut are not a switch; one or two words with non-English letters ("Děkuji") on the English shortcut are (`short_and_not_english`).
+- **Don't trust the API's `languages` alone:** in the first real test (Dec 26) it reported `en` for a sentence it had transcribed in Czech, with `en` as the first hint. The text check caught it. Unaccented short words ("Ano.") reported as English still stay as they are.
+- `transcription/mod.rs::settle_language()` runs after the filters for **both** engines and sets `requested_language`, which `run_pipeline` already turns into a translation. With "auto", the language is never assumed to be English any more.
+- Replay on history (131 translated entries): 1 not noticed, 0 wrong switches. In pieces, with the API always saying `en`: Czech not noticed 21% (3 words), 8% (5), 2% (8); English mistaken for Czech 4 of 3044. `TYPEURVOICE_HISTORY_DB=… [TYPEURVOICE_LLM_URL=… TYPEURVOICE_IDS=…] cargo test --lib shortcut_language_history -- --ignored --nocapture`.
+- Known limit: Whisper models in the cloud (Groq, `whisper-1`) are forced into the shortcut's language and may write a garbled half-translation that no text check can undo. `whisper-1` and `gpt-4o-mini-transcribe` shut down Feb 26 2027.
+
+crash.log: `Language check: requested=en, heard=[en], spoken=cs`, then `Language switch: spoke cs with en requested — translating to en`.
 
 ---
 

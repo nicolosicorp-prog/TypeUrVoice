@@ -34,6 +34,7 @@ anyhow = "1"
 dirs = "5"
 futures-util = "0.3"
 sha2 = "0.10"
+whatlang = "0.16"
 whisper-rs = { version = "0.16", optional = true }
 
 # Apple Silicon GPU acceleration for whisper.cpp. Merged with the optional

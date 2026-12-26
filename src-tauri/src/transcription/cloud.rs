@@ -5,10 +5,36 @@ use crate::storage::dictionary;
 use crate::state::CloudTranscriptionProvider;
 
 #[derive(Deserialize)]
-struct WhisperResponse {
+struct TranscriptionResponse {
     text: String,
+    /// What was actually spoken. Only `gpt-transcribe` sends this; empty when
+    /// it couldn't tell. The Whisper models don't report a language in `json`.
     #[serde(default)]
-    language: Option<String>,
+    languages: Vec<DetectedLanguage>,
+}
+
+#[derive(Deserialize)]
+struct DetectedLanguage {
+    code: String,
+}
+
+/// Form fields that tell the model which languages to expect. `gpt-transcribe`
+/// takes every language the user may be speaking and rejects the single
+/// `language` field the other models use.
+fn language_fields(model: &str, source_language: &str, user_languages: &[&str]) -> Vec<(&'static str, String)> {
+    if source_language == "auto" || source_language.is_empty() {
+        return Vec::new();
+    }
+    if model != "gpt-transcribe" {
+        return vec![("language", source_language.to_string())];
+    }
+    let mut codes = vec![source_language];
+    for &l in user_languages {
+        if !l.is_empty() && l != "auto" && !codes.contains(&l) {
+            codes.push(l);
+        }
+    }
+    codes.into_iter().map(|c| ("languages[]", c.to_string())).collect()
 }
 
 /// Per-provider transcription endpoint + default model id. Both speak the
@@ -49,15 +75,17 @@ pub fn key_slot_for(provider: &CloudTranscriptionProvider) -> &'static str {
     }
 }
 
+/// Returns the text and the languages the API heard (empty if it didn't say).
 pub async fn transcribe(
     audio_wav: Vec<u8>,
     api_key: &str,
     source_language: &str,
+    user_languages: &[&str],
     dict_words: &[String],
     provider: &CloudTranscriptionProvider,
     model_override: Option<&str>,
     http: &reqwest::Client,
-) -> anyhow::Result<super::TranscriptionResult> {
+) -> anyhow::Result<(String, Vec<String>)> {
     let (url, default_model, vendor) = whisper_endpoint(provider);
     // Only honour an override that belongs to this provider — a stale value
     // left over from switching OpenAI ↔ Groq would otherwise 400.
@@ -74,8 +102,8 @@ pub async fn transcribe(
         .text("model", model.to_string())
         .text("response_format", "json");
 
-    if source_language != "auto" && !source_language.is_empty() {
-        form = form.text("language", source_language.to_string());
+    for (name, code) in language_fields(model, source_language, user_languages) {
+        form = form.text(name, code);
     }
 
     if let Some(prompt) = dictionary::format_for_whisper(dict_words) {
@@ -102,13 +130,12 @@ pub async fn transcribe(
         ));
     }
 
-    let result: WhisperResponse = response.json().await.context("Failed to parse Whisper response")?;
+    let result: TranscriptionResponse = response.json().await.context("Failed to parse Whisper response")?;
 
-    Ok(super::TranscriptionResult {
-        text: result.text.trim().to_string(),
-        language: result.language.unwrap_or_else(|| "en".to_string()),
-        requested_language: None,
-    })
+    Ok((
+        result.text.trim().to_string(),
+        result.languages.into_iter().map(|l| l.code.to_lowercase()).collect(),
+    ))
 }
 
 /// Probe the lightest available endpoint for the given key slot. Returns true
@@ -167,4 +194,29 @@ pub async fn test_provider_key(slot: &str, api_key: &str, http: &reqwest::Client
         .timeout(TIMEOUT)
         .send().await?;
     Ok(response.status().is_success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{language_fields, TranscriptionResponse};
+
+    #[test]
+    fn reads_the_languages_that_were_heard() {
+        let r: TranscriptionResponse = serde_json::from_str(
+            r#"{"text":"Dobrý den","languages":[{"code":"cs"}],"usage":{"type":"tokens"}}"#,
+        ).unwrap();
+        assert_eq!(r.languages[0].code, "cs");
+        // Whisper models: no such field.
+        let r: TranscriptionResponse = serde_json::from_str(r#"{"text":"Hi"}"#).unwrap();
+        assert!(r.languages.is_empty());
+    }
+
+    #[test]
+    fn language_hint_matches_the_model() {
+        let codes = |m, s| language_fields(m, s, &["cs", "en"]);
+        assert_eq!(codes("gpt-transcribe", "en"),
+            [("languages[]", "en".to_string()), ("languages[]", "cs".to_string())]);
+        assert_eq!(codes("whisper-large-v3-turbo", "en"), [("language", "en".to_string())]);
+        assert!(codes("gpt-transcribe", "auto").is_empty());
+    }
 }

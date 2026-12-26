@@ -1,4 +1,5 @@
 pub mod cloud;
+pub mod language;
 pub mod live;
 pub mod local;
 pub mod model_hashes;
@@ -254,6 +255,8 @@ pub async fn transcribe(
     #[cfg(not(feature = "local-whisper"))] _cache: std::sync::Arc<()>,
 ) -> Result<TranscriptionResult> {
     log_glossaries(settings);
+    // Languages the cloud API says it heard; the local engine checks the audio itself.
+    let mut reported: Vec<String> = Vec::new();
     let mut result = match settings.engine {
         Engine::Cloud => {
             let key = api_key.ok_or_else(|| {
@@ -263,15 +266,22 @@ pub async fn transcribe(
                 };
                 anyhow::anyhow!("No API key configured. Add your {} key in Settings → Engine.", vendor)
             })?;
-            cloud::transcribe(
+            let (text, heard) = cloud::transcribe(
                 audio_wav,
                 &key,
                 &settings.source_language,
+                &user_languages(settings),
                 &vocabulary_terms(settings),
                 &settings.cloud_transcription_provider,
                 settings.cloud_transcription_model.as_deref(),
                 http,
-            ).await
+            ).await?;
+            reported = heard;
+            Ok(TranscriptionResult {
+                text,
+                language: reported.first().cloned().unwrap_or_else(|| fallback_language(settings)),
+                requested_language: None,
+            })
         }
         Engine::Local => {
             let model_key = settings.local_model.key().to_string();
@@ -346,7 +356,150 @@ pub async fn transcribe(
             crate::log_to_file(&format!("Filler filter: {} → {} chars", before, result.text.len()));
         }
     }
+    settle_language(&mut result, &reported, settings);
     Ok(result)
+}
+
+/// The language the user asked for (shortcut or Settings); None for "auto".
+fn requested_language(settings: &Settings) -> Option<&str> {
+    Some(settings.source_language.as_str()).filter(|l| !l.is_empty() && *l != "auto")
+}
+
+/// The languages this user dictates in, going by their shortcuts.
+fn user_languages(settings: &Settings) -> Vec<&str> {
+    let mut languages = vec![settings.primary_language.as_str()];
+    if settings.secondary_shortcut.is_some() {
+        languages.push(&settings.secondary_language);
+    }
+    languages
+}
+
+/// Best guess when nothing told us the language.
+fn fallback_language(settings: &Settings) -> String {
+    requested_language(settings).unwrap_or(&settings.primary_language).to_string()
+}
+
+/// Work out what was really spoken. When that isn't the requested language,
+/// `requested_language` is set and the pipeline translates into it.
+fn settle_language(result: &mut TranscriptionResult, reported: &[String], settings: &Settings) {
+    // Already settled from the audio (local engine), or nothing was said.
+    if result.requested_language.is_some() || result.text.trim().is_empty() {
+        return;
+    }
+    let requested = requested_language(settings);
+    let mut known = user_languages(settings);
+    known.extend(requested);
+    let spoken = language::spoken(&result.text, reported, requested, &known);
+    if settings.engine == Engine::Cloud && !cfg!(test) {
+        crate::log_to_file(&format!(
+            "Language check: requested={}, heard=[{}], spoken={}",
+            requested.unwrap_or("auto"), reported.join(","), spoken.as_deref().unwrap_or("as requested")
+        ));
+    }
+    match (requested, spoken) {
+        (Some(req), Some(spoken)) if !language::same_or_close(&spoken, req) => {
+            // Czech/Slovak are easily confused: prefer the one the user speaks.
+            result.language = if language::same_or_close(&spoken, &settings.primary_language) {
+                settings.primary_language.clone()
+            } else {
+                spoken
+            };
+            result.requested_language = Some(req.to_string());
+        }
+        (Some(req), _) => result.language = req.to_string(),
+        (None, Some(spoken)) if settings.engine == Engine::Cloud => result.language = spoken,
+        (None, _) => {}
+    }
+}
+
+#[cfg(test)]
+mod settle_language_tests {
+    use super::*;
+
+    fn settle(engine: Engine, source: &str, text: &str, reported: &[&str]) -> (String, Option<String>) {
+        let settings = Settings { engine, source_language: source.into(), ..Settings::default() };
+        let mut r = TranscriptionResult { text: text.into(), language: "en".into(), requested_language: None };
+        let reported: Vec<String> = reported.iter().map(|s| s.to_string()).collect();
+        settle_language(&mut r, &reported, &settings);
+        (r.language, r.requested_language)
+    }
+    const CZECH: &str = "Včera jsme koupili čerstvý chléb a večer jsme uvařili polévku.";
+
+    #[test]
+    fn czech_on_english_shortcut_gets_translated() {
+        let want = ("cs".to_string(), Some("en".to_string()));
+        assert_eq!(settle(Engine::Cloud, "en", CZECH, &["cs"]), want);
+        assert_eq!(settle(Engine::Cloud, "en", CZECH, &[]), want);
+        assert_eq!(settle(Engine::Cloud, "en", CZECH, &["sk"]), want);
+        assert_eq!(settle(Engine::Local, "en", CZECH, &[]), want);
+    }
+
+    #[test]
+    fn matching_language_is_left_alone() {
+        assert_eq!(settle(Engine::Cloud, "cs", CZECH, &["cs"]), ("cs".into(), None));
+        assert_eq!(settle(Engine::Cloud, "sk", CZECH, &["cs"]), ("sk".into(), None));
+    }
+
+    #[test]
+    fn automatic_never_assumes_english() {
+        assert_eq!(settle(Engine::Cloud, "auto", CZECH, &[]), ("cs".into(), None));
+    }
+
+    /// Spoken-language check, cleanup and translation on real History entries,
+    /// as if each had been dictated on the English shortcut with Cloud:
+    /// `TYPEURVOICE_HISTORY_DB=… cargo test --lib shortcut_language_history -- --ignored --nocapture`
+    /// With `TYPEURVOICE_LLM_URL=http://127.0.0.1:8090 TYPEURVOICE_IDS=1,2` those are also processed.
+    #[test]
+    #[ignore]
+    fn shortcut_language_history() {
+        let conn = rusqlite::Connection::open_with_flags(
+            std::env::var("TYPEURVOICE_HISTORY_DB").expect("set TYPEURVOICE_HISTORY_DB"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).unwrap();
+        let mut st = conn.prepare("SELECT id, raw_text, translated_text FROM transcriptions").unwrap();
+        let rows: Vec<(i64, String, Option<String>)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap();
+        // Entries that were translated to English: the source must switch, the English must not.
+        let (mut n, mut missed, mut false_switch) = (0, vec![], vec![]);
+        for (id, raw, translated) in rows.iter().filter_map(|(i, r, t)| t.as_ref().map(|t| (i, r, t))) {
+            n += 1;
+            if settle(Engine::Cloud, "en", raw, &[]).1.is_none() { missed.push(*id); }
+            if settle(Engine::Cloud, "en", translated, &[]).1.is_some() { false_switch.push(*id); }
+            if settle(Engine::Cloud, "cs", raw, &[]).1.is_some() { false_switch.push(-*id); }
+        }
+        println!("{n} translated entries, text alone: not noticed {missed:?}, wrongly switched {false_switch:?}");
+        // The same texts in short pieces, the hard case.
+        for words in [3, 5, 8] {
+            let count = |texts: Vec<&String>, want: bool| {
+                let pieces: Vec<String> = texts.iter()
+                    .flat_map(|t| t.split_whitespace().collect::<Vec<_>>().chunks_exact(words).map(|c| c.join(" ")).collect::<Vec<_>>())
+                    .collect();
+                let hits = pieces.iter().filter(|p| settle(Engine::Cloud, "en", p, &["en"]).1.is_some() == want).count();
+                format!("{hits} of {}", pieces.len())
+            };
+            println!("{words}-word pieces: Czech not noticed {}, English mistaken {}",
+                count(rows.iter().filter(|r| r.2.is_some()).map(|r| &r.1).collect(), false),
+                count(rows.iter().filter_map(|r| r.2.as_ref()).collect(), true));
+        }
+
+        let Ok(url) = std::env::var("TYPEURVOICE_LLM_URL") else { return };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for id in std::env::var("TYPEURVOICE_IDS").unwrap_or_default().split(',') {
+            let raw = &rows.iter().find(|r| r.0.to_string() == id.trim()).expect("no such id").1;
+            let (spoken, requested) = settle(Engine::Cloud, "en", raw, &[]);
+            // What run_pipeline does with the result.
+            let settings = Settings {
+                text_processor: crate::state::TextProcessor::BuiltIn, text_processor_url: url.clone(),
+                output_mode: crate::state::OutputMode::Clean, source_language: spoken.clone(),
+                translation_enabled: requested.is_some(), target_language: requested.unwrap_or_default(),
+                ..Settings::default()
+            };
+            let out = rt.block_on(crate::processing::process(
+                raw, &spoken, &settings, None, &reqwest::Client::new(), &Default::default())).unwrap();
+            println!("#{id} spoken {spoken}\n  said:   {raw}\n  pasted: {}", out.final_text);
+        }
+    }
 }
 
 #[cfg(test)]
