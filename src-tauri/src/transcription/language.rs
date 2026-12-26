@@ -33,6 +33,31 @@ pub(crate) fn same_or_close(a: &str, b: &str) -> bool {
     a == b || matches!((a, b), ("cs", "sk") | ("sk", "cs"))
 }
 
+/// Languages (of those the app offers) that aren't written in the Latin alphabet.
+const NON_LATIN: &[&str] = &["ru", "uk", "bg", "el", "he", "ja", "ko", "zh", "ar", "hi", "th"];
+
+/// A word in an alphabet none of the user's languages use: speech recognition
+/// misheard ("Děkuju." came back in Ukrainian). Single letters don't count
+/// ("α"), nor does anything for users who dictate in a non-Latin language.
+pub(crate) fn wrong_alphabet(text: &str, known: &[&str]) -> bool {
+    let latin = |c: char| matches!(c, 'A'..='Z' | 'a'..='z' | '\u{aa}' | '\u{ba}' | '\u{c0}'..='\u{2af}' | '\u{1e00}'..='\u{1eff}' | '\u{fb00}'..='\u{fb06}');
+    !known.iter().any(|l| NON_LATIN.contains(l))
+        && text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            let letters = || word.chars().filter(|c| c.is_alphabetic());
+            letters().count() >= 2 && !letters().any(latin)
+        })
+}
+
+/// What was most likely spoken when the transcript is in the wrong alphabet:
+/// the shortcut's language, but on the English shortcut the user's other one
+/// (English isn't mistaken for a Cyrillic language, Czech is).
+pub(crate) fn likely_spoken<'a>(requested: &'a str, known: &[&'a str]) -> &'a str {
+    if requested != "en" {
+        return requested;
+    }
+    known.iter().find(|&&l| l != "en" && l != "auto" && !l.is_empty()).copied().unwrap_or(requested)
+}
+
 /// Language of `text` going by its letters and words, if clear enough.
 /// `known`: the languages this user dictates in.
 fn from_text(text: &str, known: &[&str]) -> Option<&'static str> {
@@ -116,6 +141,16 @@ fn short_and_not_english(text: &str, known: &[&str]) -> Option<String> {
 /// speech that it transcribed in Czech.
 /// `known`: the languages this user dictates in.
 pub(crate) fn spoken(text: &str, reported: &[String], requested: Option<&str>, known: &[&str]) -> Option<String> {
+    // Still in the wrong alphabet after the retry: whatever language it is, it
+    // must be translated and not typed, even if the API claims it's as requested.
+    if requested.is_some() && wrong_alphabet(text, known) {
+        let info = Detector::with_allowlist(LANGUAGES.iter().map(|(l, _)| *l).collect()).detect(text);
+        if let Some((_, code)) = info.and_then(|i| LANGUAGES.iter().find(|(l, _)| *l == i.lang())) {
+            if NON_LATIN.contains(code) {
+                return Some(code.to_string());
+            }
+        }
+    }
     if let Some(code) = from_text(text, known) {
         return Some(code.to_string());
     }
@@ -216,6 +251,33 @@ mod tests {
         }
         // Only for people who dictate in Czech or Slovak.
         assert_eq!(super::spoken("Ne.", &[], Some("en"), &["de", "en"]), None);
+    }
+
+    #[test]
+    fn wrong_alphabet_is_noticed() {
+        let wrong = |t: &str| super::wrong_alphabet(t, &["cs", "en"]);
+        for text in ["Дякую.", "Спасибо!", "Ευχαριστώ.", "谢谢。", "ありがとう", "Tak jo, дякую."] {
+            assert!(wrong(text), "{text}");
+        }
+        for text in ["Děkuju.", "Příliš žluťoučký kůň", "Łódź, größe, Việt Nam, ﬁne", "Úhel α je 5 μm.", "ΔT = 3 °C", "🙂 → 100 %", ""] {
+            assert!(!wrong(text), "{text}");
+        }
+        // Someone who dictates in Ukrainian is not misheard.
+        assert!(!super::wrong_alphabet("Дякую.", &["uk", "en"]));
+    }
+
+    #[test]
+    fn wrong_alphabet_is_never_typed_as_is() {
+        for requested in ["cs", "en"] {
+            assert_eq!(spoken("Дякую.", &heard(&[requested]), Some(requested)).as_deref().map(|l| super::NON_LATIN.contains(&l)), Some(true));
+        }
+    }
+
+    #[test]
+    fn likely_spoken_is_the_users_other_language_on_the_english_shortcut() {
+        assert_eq!(super::likely_spoken("en", &["cs", "en"]), "cs");
+        assert_eq!(super::likely_spoken("cs", &["cs", "en"]), "cs");
+        assert_eq!(super::likely_spoken("en", &["en"]), "en");
     }
 
     #[test]

@@ -244,6 +244,90 @@ pub fn filter_hallucinations(text: &str) -> String {
     result.trim().to_string()
 }
 
+#[cfg(feature = "local-whisper")]
+type LocalCache = whisper_cache::WhisperCache;
+#[cfg(not(feature = "local-whisper"))]
+type LocalCache = ();
+
+/// Run the local model on a blocking thread (CPU-intensive), wrapped in
+/// catch_unwind because whisper.cpp (FFI) can panic, with a time limit so it
+/// can't run forever. `check_language`: see `local::transcribe_segments_blocking`.
+async fn run_local(
+    cache: std::sync::Arc<LocalCache>,
+    samples: &[f32],
+    sample_rate: u32,
+    settings: &Settings,
+    check_language: bool,
+    limit: std::time::Duration,
+) -> Result<TranscriptionResult> {
+    let model_key = settings.local_model.key().to_string();
+    let language = settings.source_language.clone();
+    let vocabulary = vocabulary_prompt(settings);
+    let samples = samples.to_vec();
+    let task = tokio::task::spawn_blocking(move || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            local::transcribe_segments_blocking(&cache, &samples, sample_rate, &model_key, &language, vocabulary.as_deref(), check_language)
+                .map(|(result, _)| result)
+        }))
+    });
+    match tokio::time::timeout(limit, task).await {
+        Ok(Ok(Ok(inner))) => inner,
+        Ok(Ok(Err(_panic))) => {
+            eprintln!("[TypeUrVoice] Whisper transcription panicked!");
+            Err(anyhow::anyhow!("Local transcription crashed. Try a different model or use Cloud engine."))
+        }
+        Ok(Err(e)) => {
+            eprintln!("[TypeUrVoice] Whisper task join error: {}", e);
+            Err(anyhow::anyhow!("Transcription task failed: {}", e))
+        }
+        Err(_) => {
+            eprintln!("[TypeUrVoice] Whisper transcription timed out after {}s!", limit.as_secs());
+            Err(anyhow::anyhow!("Transcription timed out. Try a shorter recording or a smaller model."))
+        }
+    }
+}
+
+/// Longer text in another alphabet was more likely really spoken than misheard.
+const MISHEARD_MAX_CHARS: usize = 40;
+
+/// The cloud API sometimes writes a short word in the wrong alphabet ("Děkuju."
+/// came back in Ukrainian). Ask it again expecting only `hint` (`again`), then
+/// try the local model (`on_device`). Neither future runs unless it's needed;
+/// if nothing helps, the first transcript stands.
+async fn fix_alphabet(
+    first: (String, Vec<String>),
+    hint: &str,
+    known: &[&str],
+    again: impl std::future::Future<Output = Result<(String, Vec<String>)>>,
+    on_device: impl std::future::Future<Output = Result<String>>,
+) -> (String, Vec<String>) {
+    if !language::wrong_alphabet(&first.0, known) {
+        return first;
+    }
+    let log = |msg: String| if !cfg!(test) { crate::log_to_file(&format!("Wrong alphabet: {msg}")) };
+    let usable = |t: &str| !filter_hallucinations(t).is_empty() && !language::wrong_alphabet(t, known);
+    log(format!("{} chars misheard, asking again for {hint} only", first.0.chars().count()));
+    match again.await {
+        Ok(second) if usable(&second.0) => {
+            log("second try is fine".into());
+            return second;
+        }
+        Ok(_) => log("second try didn't help".into()),
+        Err(e) => log(format!("second try failed: {e}")),
+    }
+    if first.0.chars().count() <= MISHEARD_MAX_CHARS {
+        match on_device.await {
+            Ok(text) if usable(&text) => {
+                log("used the local model".into());
+                return (text, vec![hint.to_string()]);
+            }
+            Ok(_) => log("the local model didn't help".into()),
+            Err(e) => log(format!("local model not used: {e}")),
+        }
+    }
+    first
+}
+
 pub async fn transcribe(
     audio_wav: Vec<u8>,
     samples: &[f32],
@@ -251,8 +335,7 @@ pub async fn transcribe(
     settings: &Settings,
     api_key: Option<String>,
     http: &reqwest::Client,
-    #[cfg(feature = "local-whisper")] cache: std::sync::Arc<whisper_cache::WhisperCache>,
-    #[cfg(not(feature = "local-whisper"))] _cache: std::sync::Arc<()>,
+    cache: std::sync::Arc<LocalCache>,
 ) -> Result<TranscriptionResult> {
     log_glossaries(settings);
     // Languages the cloud API says it heard; the local engine checks the audio itself.
@@ -266,16 +349,48 @@ pub async fn transcribe(
                 };
                 anyhow::anyhow!("No API key configured. Add your {} key in Settings → Engine.", vendor)
             })?;
-            let (text, heard) = cloud::transcribe(
-                audio_wav,
-                &key,
-                &settings.source_language,
-                &user_languages(settings),
-                &vocabulary_terms(settings),
-                &settings.cloud_transcription_provider,
-                settings.cloud_transcription_model.as_deref(),
-                http,
-            ).await?;
+            let ask = |settings: Settings, languages: Vec<String>, wav: Vec<u8>| {
+                let key = &key;
+                async move {
+                    let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
+                    cloud::transcribe(
+                        wav,
+                        key,
+                        &settings.source_language,
+                        &languages,
+                        &vocabulary_terms(&settings),
+                        &settings.cloud_transcription_provider,
+                        settings.cloud_transcription_model.as_deref(),
+                        http,
+                    ).await
+                }
+            };
+            let known: Vec<&str> = user_languages(settings).into_iter().chain(requested_language(settings)).collect();
+            let first = ask(settings.clone(), user_languages(settings).iter().map(|l| l.to_string()).collect(), audio_wav.clone()).await?;
+            let (text, heard) = match requested_language(settings) {
+                // "Detect": any language, so any alphabet, may be right.
+                None => first,
+                Some(requested) => {
+                    let hint = language::likely_spoken(requested, &known);
+                    let expecting = Settings { source_language: hint.to_string(), ..settings.clone() };
+                    let again = async {
+                        tokio::time::timeout(std::time::Duration::from_secs(15), ask(expecting.clone(), Vec::new(), audio_wav))
+                            .await
+                            .map_err(|_| anyhow::anyhow!("no answer within 15s"))?
+                    };
+                    let on_device = async {
+                        if !local::is_model_downloaded(settings.local_model.key()) {
+                            anyhow::bail!("not downloaded");
+                        }
+                        let result = run_local(cache.clone(), samples, sample_rate, &expecting, false, std::time::Duration::from_secs(30)).await;
+                        // Rare with the Cloud engine: don't keep the model in memory for it.
+                        #[cfg(feature = "local-whisper")]
+                        cache.invalidate();
+                        Ok(result?.text)
+                    };
+                    fix_alphabet(first, hint, &known, again, on_device).await
+                }
+            };
             reported = heard;
             Ok(TranscriptionResult {
                 text,
@@ -284,44 +399,7 @@ pub async fn transcribe(
             })
         }
         Engine::Local => {
-            let model_key = settings.local_model.key().to_string();
-            let language = settings.source_language.clone();
-            let vocabulary = vocabulary_prompt(settings);
-            let samples_owned = samples.to_vec();
-            #[cfg(feature = "local-whisper")]
-            let cache_for_task = cache.clone();
-            #[cfg(not(feature = "local-whisper"))]
-            let cache_for_task: std::sync::Arc<()> = std::sync::Arc::new(());
-
-            // Run on blocking thread (CPU-intensive).
-            // Wrap in catch_unwind because whisper.cpp (FFI) can panic/crash.
-            // Add a 120-second timeout to prevent whisper.cpp from running forever.
-            let transcription_task = tokio::task::spawn_blocking(move || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    local::transcribe_blocking(&*cache_for_task, &samples_owned, sample_rate, &model_key, &language, vocabulary.as_deref())
-                }))
-            });
-
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(120),
-                transcription_task,
-            ).await;
-
-            match result {
-                Ok(Ok(Ok(inner))) => inner,
-                Ok(Ok(Err(_panic))) => {
-                    eprintln!("[TypeUrVoice] Whisper transcription panicked!");
-                    Err(anyhow::anyhow!("Local transcription crashed. Try a different model or use Cloud engine."))
-                }
-                Ok(Err(e)) => {
-                    eprintln!("[TypeUrVoice] Whisper task join error: {}", e);
-                    Err(anyhow::anyhow!("Transcription task failed: {}", e))
-                }
-                Err(_) => {
-                    eprintln!("[TypeUrVoice] Whisper transcription timed out after 120s!");
-                    Err(anyhow::anyhow!("Transcription timed out. Try a shorter recording or a smaller model."))
-                }
-            }
+            run_local(cache, samples, sample_rate, settings, true, std::time::Duration::from_secs(120)).await
         }
     }?;
 
@@ -505,6 +583,51 @@ mod settle_language_tests {
                 raw, &spoken, &settings, None, &reqwest::Client::new(), &Default::default())).unwrap();
             println!("#{id} spoken {spoken}\n  said:   {raw}\n  pasted: {}", out.final_text);
         }
+    }
+}
+
+#[cfg(test)]
+mod fix_alphabet_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// (text, languages, asked again, used the local model)
+    fn run(first: &str, second: Result<&str>, on_device: Result<&str>) -> (String, Vec<String>, bool, bool) {
+        let (asked, local) = (Cell::new(false), Cell::new(false));
+        let (text, heard) = tauri::async_runtime::block_on(fix_alphabet(
+            (first.to_string(), vec!["en".into()]), "cs", &["cs", "en"],
+            async { asked.set(true); second.map(|t| (t.to_string(), vec!["cs".into()])) },
+            async { local.set(true); on_device.map(str::to_string) },
+        ));
+        (text, heard, asked.get(), local.get())
+    }
+    fn failed() -> Result<&'static str> { Err(anyhow::anyhow!("offline")) }
+
+    #[test]
+    fn normal_dictations_are_not_sent_twice() {
+        assert_eq!(run("Dobrý den.", failed(), failed()), ("Dobrý den.".into(), vec!["en".into()], false, false));
+    }
+
+    #[test]
+    fn second_try_replaces_the_misheard_word() {
+        assert_eq!(run("Дякую.", Ok("Děkuju."), failed()), ("Děkuju.".into(), vec!["cs".into()], true, false));
+    }
+
+    #[test]
+    fn local_model_when_the_second_try_does_not_help() {
+        for second in [Ok("Дякую."), Ok(""), failed()] {
+            assert_eq!(run("Дякую.", second, Ok("Děkuju.")), ("Děkuju.".into(), vec!["cs".into()], true, true));
+        }
+    }
+
+    #[test]
+    fn the_first_transcript_stands_when_nothing_helps() {
+        for on_device in [failed(), Ok(""), Ok("Дякую."), Ok("[music]")] {
+            assert_eq!(run("Дякую.", failed(), on_device).0, "Дякую.");
+        }
+        // Really spoken: the local model would only garble it.
+        let long = "Завтра вранці ми поїдемо потягом до міста, а ввечері повернемося додому.";
+        assert_eq!(run(long, Ok(long), Ok("Zavtra vranci")), (long.into(), vec!["en".into()], true, false));
     }
 }
 

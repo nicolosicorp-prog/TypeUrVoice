@@ -218,5 +218,7 @@ mod tests {
             [("languages[]", "en".to_string()), ("languages[]", "cs".to_string())]);
         assert_eq!(codes("whisper-large-v3-turbo", "en"), [("language", "en".to_string())]);
         assert!(codes("gpt-transcribe", "auto").is_empty());
+        // The second try after a wrong alphabet expects one language only.
+        assert_eq!(language_fields("gpt-transcribe", "cs", &[]), [("languages[]", "cs".to_string())]);
     }
 }
